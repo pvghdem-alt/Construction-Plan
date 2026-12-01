@@ -212,7 +212,6 @@ export const ELEMENT_KIND_DEFAULTS: Record<
     depthCm: 215,
     heightCm: 60,
     elevationCm: 0,
-    showClearance: true,
   },
   bed_curtain: {
     label: '病床隔簾(L型)',
@@ -1363,25 +1362,135 @@ function intersectRayWithSegment(
   };
 }
 
+function intersectRayWithCircle(
+  origin: Point2D,
+  dir: Point2D,
+  center: Point2D,
+  radius: number
+): { t: number; point: Point2D } | null {
+  if (radius <= 0.1) return null;
+  const ocx = origin.x - center.x;
+  const ocy = origin.y - center.y;
+  const c = ocx * ocx + ocy * ocy - radius * radius;
+  if (c < -0.5) {
+    return { t: 0, point: { x: origin.x, y: origin.y } };
+  }
+  const b = ocx * dir.x + ocy * dir.y;
+  const disc = b * b - c;
+  if (disc < 0) return null;
+  const sqrtD = Math.sqrt(disc);
+  const t1 = -b - sqrtD;
+  const t2 = -b + sqrtD;
+  const candidate = t1 >= -0.6 ? t1 : t2 >= -0.6 ? t2 : null;
+  if (candidate === null) return null;
+  const clampedT = Math.max(0, candidate);
+  return {
+    t: clampedT,
+    point: {
+      x: origin.x + dir.x * clampedT,
+      y: origin.y + dir.y * clampedT,
+    },
+  };
+}
+
+function isCeilingMountedLightPlacement(pl: SolvedElementPlacement): boolean {
+  const k = pl.element.kind;
+  return (
+    (k === 'panel_light' || k === 'track_light' || k === 'recessed_light') &&
+    pl.element.elevationCm >= 180
+  );
+}
+
+export function clampClearanceOffset(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  return Math.max(-0.5, Math.min(0.5, value));
+}
+
+export interface CrosshairScreenControls {
+  horizontalPercent: number;
+  verticalPercent: number;
+  withHorizontalPercent: (pct: number) => { offsetU: number; offsetV: number };
+  withVerticalPercent: (pct: number) => { offsetU: number; offsetV: number };
+}
+
+export function getCrosshairScreenControls(
+  placement: SolvedElementPlacement
+): CrosshairScreenControls {
+  const u = clampClearanceOffset(placement.element.wallDistanceOffsetU);
+  const v = clampClearanceOffset(placement.element.wallDistanceOffsetV);
+  const clampPct = (pct: number) => Math.max(0, Math.min(100, pct));
+
+  if (Math.abs(placement.tangent.x) >= Math.abs(placement.tangent.y)) {
+    const uSign = placement.tangent.x >= 0 ? 1 : -1;
+    const vSign = placement.facingNormal.y >= 0 ? 1 : -1;
+    return {
+      verticalPercent: Math.round((0.5 + u * uSign) * 100),
+      horizontalPercent: Math.round((0.5 + v * vSign) * 100),
+      withVerticalPercent: (pct) => ({
+        offsetU: clampClearanceOffset((clampPct(pct) / 100 - 0.5) * uSign),
+        offsetV: v,
+      }),
+      withHorizontalPercent: (pct) => ({
+        offsetU: u,
+        offsetV: clampClearanceOffset((clampPct(pct) / 100 - 0.5) * vSign),
+      }),
+    };
+  }
+
+  const uSign = placement.tangent.y >= 0 ? 1 : -1;
+  const vSign = placement.facingNormal.x >= 0 ? 1 : -1;
+  return {
+    verticalPercent: Math.round((0.5 + v * vSign) * 100),
+    horizontalPercent: Math.round((0.5 + u * uSign) * 100),
+    withVerticalPercent: (pct) => ({
+      offsetU: u,
+      offsetV: clampClearanceOffset((clampPct(pct) / 100 - 0.5) * vSign),
+    }),
+    withHorizontalPercent: (pct) => ({
+      offsetU: clampClearanceOffset((clampPct(pct) / 100 - 0.5) * uSign),
+      offsetV: v,
+    }),
+  };
+}
+
 /**
  * Cast rays from all 4 outer sides of an element's oriented bounding box
- * to find the nearest surrounding wall segment in each direction.
+ * (anchored at the adjustable crosshair offsets U/V) to find the nearest
+ * surrounding wall segment OR neighboring element in each direction.
  */
 export function computeElementWallClearances(
   placement: SolvedElementPlacement,
   solved: SolvedFloorplan,
-  wallThicknessCm = 12
+  wallThicknessCm = 12,
+  neighborPlacements: SolvedElementPlacement[] = []
 ): ElementWallClearancesResult {
   const isOpening =
     placement.element.kind === 'door' || placement.element.kind === 'window';
-  const halfW = placement.clampedWidthCm * 0.5;
-  const halfD = isOpening
-    ? Math.max(4, wallThicknessCm * 0.5)
-    : placement.element.depthCm * 0.5;
+  const fullW = placement.clampedWidthCm;
+  const fullD = isOpening ? Math.max(8, wallThicknessCm) : placement.element.depthCm;
+  const halfW = fullW * 0.5;
+  const halfD = fullD * 0.5;
+
+  const offsetU = clampClearanceOffset(placement.element.wallDistanceOffsetU);
+  const offsetV = clampClearanceOffset(placement.element.wallDistanceOffsetV);
+  const shiftW = offsetU * fullW;
+  const shiftD = offsetV * fullD;
+
+  const crosshair: Point2D = {
+    x: placement.boxCenter.x + placement.tangent.x * shiftW + placement.facingNormal.x * shiftD,
+    y: placement.boxCenter.y + placement.tangent.y * shiftW + placement.facingNormal.y * shiftD,
+  };
 
   const wallSegments = [...solved.solvedEdges, ...solved.solvedInteriorWalls].filter(
     (seg) => seg.hasWall
   );
+
+  const selfIsCeiling = isCeilingMountedLightPlacement(placement);
+  const activeNeighbors = neighborPlacements.filter((other) => {
+    if (other.element.id === placement.element.id) return false;
+    if (!selfIsCeiling && isCeilingMountedLightPlacement(other)) return false;
+    return true;
+  });
 
   const sideDefs: Array<{
     side: ElementWallClearanceRay['side'];
@@ -1393,8 +1502,14 @@ export function computeElementWallClearances(
       side: 'left',
       sideLabel: '左側',
       origin: {
-        x: placement.boxCenter.x - placement.tangent.x * halfW,
-        y: placement.boxCenter.y - placement.tangent.y * halfW,
+        x:
+          placement.boxCenter.x -
+          placement.tangent.x * halfW +
+          placement.facingNormal.x * shiftD,
+        y:
+          placement.boxCenter.y -
+          placement.tangent.y * halfW +
+          placement.facingNormal.y * shiftD,
       },
       dir: { x: -placement.tangent.x, y: -placement.tangent.y },
     },
@@ -1402,8 +1517,14 @@ export function computeElementWallClearances(
       side: 'right',
       sideLabel: '右側',
       origin: {
-        x: placement.boxCenter.x + placement.tangent.x * halfW,
-        y: placement.boxCenter.y + placement.tangent.y * halfW,
+        x:
+          placement.boxCenter.x +
+          placement.tangent.x * halfW +
+          placement.facingNormal.x * shiftD,
+        y:
+          placement.boxCenter.y +
+          placement.tangent.y * halfW +
+          placement.facingNormal.y * shiftD,
       },
       dir: { x: placement.tangent.x, y: placement.tangent.y },
     },
@@ -1411,8 +1532,14 @@ export function computeElementWallClearances(
       side: 'back',
       sideLabel: '後方',
       origin: {
-        x: placement.boxCenter.x - placement.facingNormal.x * halfD,
-        y: placement.boxCenter.y - placement.facingNormal.y * halfD,
+        x:
+          placement.boxCenter.x +
+          placement.tangent.x * shiftW -
+          placement.facingNormal.x * halfD,
+        y:
+          placement.boxCenter.y +
+          placement.tangent.y * shiftW -
+          placement.facingNormal.y * halfD,
       },
       dir: { x: -placement.facingNormal.x, y: -placement.facingNormal.y },
     },
@@ -1420,8 +1547,14 @@ export function computeElementWallClearances(
       side: 'front',
       sideLabel: '前方',
       origin: {
-        x: placement.boxCenter.x + placement.facingNormal.x * halfD,
-        y: placement.boxCenter.y + placement.facingNormal.y * halfD,
+        x:
+          placement.boxCenter.x +
+          placement.tangent.x * shiftW +
+          placement.facingNormal.x * halfD,
+        y:
+          placement.boxCenter.y +
+          placement.tangent.y * shiftW +
+          placement.facingNormal.y * halfD,
       },
       dir: { x: placement.facingNormal.x, y: placement.facingNormal.y },
     },
@@ -1434,6 +1567,7 @@ export function computeElementWallClearances(
       point: Point2D;
       wallId: string;
       wallLabel: string;
+      targetKind: 'wall' | 'element';
     } | null = null;
 
     for (const seg of wallSegments) {
@@ -1449,6 +1583,96 @@ export function computeElementWallClearances(
           point: hit.point,
           wallId: seg.id,
           wallLabel: seg.label,
+          targetKind: 'wall',
+        };
+      }
+    }
+
+    for (const other of activeNeighbors) {
+      const oKind = other.element.kind;
+      const oHalfW = other.clampedWidthCm * 0.5;
+      const oIsOpening = oKind === 'door' || oKind === 'window';
+      const oHalfD = oIsOpening
+        ? Math.max(4, wallThicknessCm * 0.5)
+        : other.element.depthCm * 0.5;
+
+      let neighborHit: { t: number; point: Point2D } | null = null;
+
+      if (oKind === 'round_table') {
+        const radius = Math.min(oHalfW, oHalfD);
+        neighborHit = intersectRayWithCircle(def.origin, def.dir, other.boxCenter, radius);
+      } else if (oKind === 'bed_curtain') {
+        const tVec = other.tangent;
+        const nVec = other.facingNormal;
+        const p1 = {
+          x: other.boxCenter.x - tVec.x * oHalfW - nVec.x * oHalfD,
+          y: other.boxCenter.y - tVec.y * oHalfW - nVec.y * oHalfD,
+        };
+        const corner = {
+          x: other.boxCenter.x - tVec.x * oHalfW + nVec.x * oHalfD,
+          y: other.boxCenter.y - tVec.y * oHalfW + nVec.y * oHalfD,
+        };
+        const p2 = {
+          x: other.boxCenter.x + tVec.x * oHalfW + nVec.x * oHalfD,
+          y: other.boxCenter.y + tVec.y * oHalfW + nVec.y * oHalfD,
+        };
+        for (const [a, b] of [
+          [p1, corner],
+          [corner, p2],
+        ] as const) {
+          const h = intersectRayWithSegment(def.origin, def.dir, a, b);
+          if (h && (!neighborHit || h.t < neighborHit.t)) {
+            neighborHit = h;
+          }
+        }
+      } else {
+        const dx = def.origin.x - other.boxCenter.x;
+        const dy = def.origin.y - other.boxCenter.y;
+        const lx = dx * other.tangent.x + dy * other.tangent.y;
+        const ly = dx * other.facingNormal.x + dy * other.facingNormal.y;
+        if (Math.abs(lx) < oHalfW - 0.5 && Math.abs(ly) < oHalfD - 0.5) {
+          neighborHit = { t: 0, point: { x: def.origin.x, y: def.origin.y } };
+        } else {
+          const ot = other.tangent;
+          const on = other.facingNormal;
+          const c0 = {
+            x: other.boxCenter.x - ot.x * oHalfW - on.x * oHalfD,
+            y: other.boxCenter.y - ot.y * oHalfW - on.y * oHalfD,
+          };
+          const c1 = {
+            x: other.boxCenter.x + ot.x * oHalfW - on.x * oHalfD,
+            y: other.boxCenter.y + ot.y * oHalfW - on.y * oHalfD,
+          };
+          const c2 = {
+            x: other.boxCenter.x + ot.x * oHalfW + on.x * oHalfD,
+            y: other.boxCenter.y + ot.y * oHalfW + on.y * oHalfD,
+          };
+          const c3 = {
+            x: other.boxCenter.x - ot.x * oHalfW + on.x * oHalfD,
+            y: other.boxCenter.y - ot.y * oHalfW + on.y * oHalfD,
+          };
+          const edges: ReadonlyArray<readonly [Point2D, Point2D]> = [
+            [c0, c1],
+            [c1, c2],
+            [c2, c3],
+            [c3, c0],
+          ];
+          for (const [a, b] of edges) {
+            const h = intersectRayWithSegment(def.origin, def.dir, a, b);
+            if (h && (!neighborHit || h.t < neighborHit.t)) {
+              neighborHit = h;
+            }
+          }
+        }
+      }
+
+      if (neighborHit && (!bestHit || neighborHit.t < bestHit.dist)) {
+        bestHit = {
+          dist: neighborHit.t,
+          point: neighborHit.point,
+          wallId: other.element.id,
+          wallLabel: other.element.name,
+          targetKind: 'element',
         };
       }
     }
@@ -1462,12 +1686,16 @@ export function computeElementWallClearances(
         distanceCm: Math.round(bestHit.dist * 10) / 10,
         wallId: bestHit.wallId,
         wallLabel: bestHit.wallLabel,
+        targetKind: bestHit.targetKind,
       });
     }
   }
 
   return {
     elementId: placement.element.id,
+    crosshair,
+    offsetU,
+    offsetV,
     rays,
   };
 }

@@ -190,6 +190,22 @@ export function sanitizeSharedProject(raw: unknown): FloorplanProject | null {
             ...(typeof el.showWallDistances === 'boolean'
               ? { showWallDistances: el.showWallDistances }
               : {}),
+            ...(typeof el.wallDistanceOffsetU === 'number' &&
+            Number.isFinite(el.wallDistanceOffsetU)
+              ? {
+                  wallDistanceOffsetU:
+                    Math.round(Math.max(-0.5, Math.min(0.5, el.wallDistanceOffsetU)) * 1000) /
+                    1000,
+                }
+              : {}),
+            ...(typeof el.wallDistanceOffsetV === 'number' &&
+            Number.isFinite(el.wallDistanceOffsetV)
+              ? {
+                  wallDistanceOffsetV:
+                    Math.round(Math.max(-0.5, Math.min(0.5, el.wallDistanceOffsetV)) * 1000) /
+                    1000,
+                }
+              : {}),
             ...(sanitizeHexColor(el.color) ? { color: sanitizeHexColor(el.color) } : {}),
             ...(typeof el.layerId === 'string' && el.layerId.trim()
               ? { layerId: clampString(el.layerId, '', 64) }
@@ -294,11 +310,105 @@ export function sanitizeSharedProject(raw: unknown): FloorplanProject | null {
   };
 }
 
+export const SHORT_LINK_ID_REGEX = /^[a-zA-Z0-9_-]{8,32}$/;
+
+const SHORT_ID_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz';
+
+/**
+ * Generates a URL-safe, unambiguous 8-character short link ID (~9.67e13 combinations).
+ */
+export function generateShortShareId(length = 8): string {
+  const safeLen = Math.max(8, Math.min(32, Math.floor(length)));
+  const randomBytes = new Uint8Array(safeLen);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(randomBytes);
+  } else {
+    for (let i = 0; i < safeLen; i++) {
+      randomBytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let out = '';
+  for (let i = 0; i < safeLen; i++) {
+    out += SHORT_ID_ALPHABET[randomBytes[i] % SHORT_ID_ALPHABET.length];
+  }
+  return out;
+}
+
+/**
+ * Strips default values and empty optional arrays before URL encoding
+ * so offline fallback tokens stay as compact as possible while preserving
+ * 100% fidelity under sanitizeSharedProject().
+ */
+export function compactProjectForShare(project: FloorplanProject): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    projectName: project.projectName,
+    edges: project.edges.map((e) => ({
+      id: e.id,
+      label: e.label,
+      lengthCm: e.lengthCm,
+      angleDeg: e.angleDeg,
+      ...(e.hasWall === false ? { hasWall: false } : {}),
+      ...(e.note?.trim() ? { note: e.note.trim() } : {}),
+    })),
+    elements: project.elements.map((el) => ({
+      id: el.id,
+      kind: el.kind,
+      name: el.name,
+      ...(el.placement === 'free' ? { placement: 'free' } : {}),
+      edgeId: el.edgeId,
+      offsetCm: el.offsetCm,
+      ...(typeof el.xCm === 'number' ? { xCm: el.xCm } : {}),
+      ...(typeof el.yCm === 'number' ? { yCm: el.yCm } : {}),
+      ...(typeof el.rotationDeg === 'number' && el.rotationDeg !== 0
+        ? { rotationDeg: el.rotationDeg }
+        : {}),
+      widthCm: el.widthCm,
+      depthCm: el.depthCm,
+      heightCm: el.heightCm,
+      ...(el.elevationCm !== 0 ? { elevationCm: el.elevationCm } : {}),
+      ...(el.side === 'outside' ? { side: 'outside' } : {}),
+      ...(el.swingDirection ? { swingDirection: el.swingDirection } : {}),
+      ...(el.showClearance ? { showClearance: true } : {}),
+      ...(el.showWallDistances ? { showWallDistances: true } : {}),
+      ...(typeof el.wallDistanceOffsetU === 'number' && el.wallDistanceOffsetU !== 0
+        ? { wallDistanceOffsetU: el.wallDistanceOffsetU }
+        : {}),
+      ...(typeof el.wallDistanceOffsetV === 'number' && el.wallDistanceOffsetV !== 0
+        ? { wallDistanceOffsetV: el.wallDistanceOffsetV }
+        : {}),
+      ...(el.color ? { color: el.color } : {}),
+      ...(el.layerId ? { layerId: el.layerId } : {}),
+      ...(el.lightOn === false ? { lightOn: false } : {}),
+      ...(el.cabinetSpec ? { cabinetSpec: el.cabinetSpec } : {}),
+      ...(el.customCabinetId ? { customCabinetId: el.customCabinetId } : {}),
+    })),
+  };
+
+  if (project.ceilingHeightCm !== 250) out.ceilingHeightCm = project.ceilingHeightCm;
+  if (project.wallThicknessCm !== 12) out.wallThicknessCm = project.wallThicknessCm;
+  if (project.unit !== 'cm') out.unit = project.unit;
+  if (project.autoSnapAngles === false) out.autoSnapAngles = false;
+  if (project.snapToleranceDeg !== 8) out.snapToleranceDeg = project.snapToleranceDeg;
+  if (project.forceClose) out.forceClose = true;
+  if (project.interiorWalls && project.interiorWalls.length > 0) {
+    out.interiorWalls = project.interiorWalls;
+  }
+  if (project.sectionLines && project.sectionLines.length > 0) {
+    out.sectionLines = project.sectionLines;
+  }
+  if (project.wallColor) out.wallColor = project.wallColor;
+  if (project.floorColor) out.floorColor = project.floorColor;
+  if (project.layers && project.layers.length > 0) out.layers = project.layers;
+  if (project.quoteItems && project.quoteItems.length > 0) out.quoteItems = project.quoteItems;
+  if (project.analysisNotes?.trim()) out.analysisNotes = project.analysisNotes.trim();
+  return out;
+}
+
 /**
  * Synchronous base64url encoder (`u:` prefix) for immediate share URL generation.
  */
 export function encodeShareTokenSync(project: FloorplanProject): string {
-  const json = JSON.stringify(project);
+  const json = JSON.stringify(compactProjectForShare(project));
   const bytes = new TextEncoder().encode(json);
   return `u:${bytesToBase64Url(bytes)}`;
 }
@@ -307,7 +417,7 @@ export function encodeShareTokenSync(project: FloorplanProject): string {
  * Async compressed encoder (`z:` deflate-raw prefix when smaller & supported, else `u:`).
  */
 export async function encodeShareToken(project: FloorplanProject): Promise<string> {
-  const json = JSON.stringify(project);
+  const json = JSON.stringify(compactProjectForShare(project));
   const bytes = new TextEncoder().encode(json);
   const compressed = await compressDeflateRaw(bytes);
   if (compressed && compressed.length < bytes.length) {
@@ -368,6 +478,36 @@ export function extractShareTokenFromLocation(
     }
   }
   return null;
+}
+
+export function extractShortShareIdFromLocation(
+  hash: string,
+  search: string
+): string | null {
+  if (search) {
+    const cleanSearch = search.startsWith('?') ? search.slice(1) : search;
+    const params = new URLSearchParams(cleanSearch);
+    const fromSearch = params.get('s')?.trim();
+    if (fromSearch && SHORT_LINK_ID_REGEX.test(fromSearch)) {
+      return fromSearch;
+    }
+  }
+  if (hash) {
+    const cleanHash = hash.startsWith('#') ? hash.slice(1) : hash;
+    const params = new URLSearchParams(cleanHash);
+    const fromHash = params.get('s')?.trim();
+    if (fromHash && SHORT_LINK_ID_REGEX.test(fromHash)) {
+      return fromHash;
+    }
+  }
+  return null;
+}
+
+export function buildShortShareUrl(baseHref: string, shortId: string): string {
+  const url = new URL(baseHref);
+  url.hash = '';
+  url.search = `s=${encodeURIComponent(shortId)}`;
+  return url.toString();
 }
 
 export function buildGitHubPagesShareUrl(baseHref: string, token: string): string {

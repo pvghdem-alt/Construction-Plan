@@ -369,6 +369,119 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PublicShareLinkDocument": {
+      "title": "PublicShareLinkDocument",
+      "description": "Immutable public read-only short-link snapshot of a floorplan accessible by unguessable short ID without sign-in (contains zero PII).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Creator Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "projectName": {
+          "type": "string",
+          "description": "Floorplan project title",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "ceilingHeightCm": {
+          "type": "number",
+          "description": "Ceiling height in cm"
+        },
+        "wallThicknessCm": {
+          "type": "number",
+          "description": "Wall thickness in cm"
+        },
+        "unit": {
+          "type": "string",
+          "enum": ["cm", "m", "mm"],
+          "description": "Display unit"
+        },
+        "autoSnapAngles": {
+          "type": "boolean",
+          "description": "Auto-snap near orthogonal/diagonal wall angles"
+        },
+        "snapToleranceDeg": {
+          "type": "number",
+          "description": "Snap angle tolerance in degrees"
+        },
+        "forceClose": {
+          "type": "boolean",
+          "description": "Force close polygon via Bowditch distribution"
+        },
+        "analysisNotes": {
+          "type": "string",
+          "description": "Optional recognition or project notes",
+          "maxLength": 1000
+        },
+        "edges": {
+          "type": "array",
+          "description": "Ordered wall edges (max 60)"
+        },
+        "interiorWalls": {
+          "type": "array",
+          "description": "Optional interior partition walls (max 40)"
+        },
+        "elements": {
+          "type": "array",
+          "description": "Doors, windows, cabinets, and furniture elements (max 120)"
+        },
+        "sectionLines": {
+          "type": "array",
+          "description": "Optional architectural section lines for elevation views (max 20)"
+        },
+        "wallColor": {
+          "type": "string",
+          "description": "Optional hex wall surface color",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "floorColor": {
+          "type": "string",
+          "description": "Optional hex floor surface color",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "layers": {
+          "type": "array",
+          "description": "Optional element layer definitions for visibility and uniform color (max 30)"
+        },
+        "quoteItems": {
+          "type": "array",
+          "description": "Optional construction quotation sheet line items (max 200)"
+        },
+        "summary": {
+          "type": "object",
+          "description": "Precomputed display metrics (areaSqMeters, areaPing, edgeCount, elementCount)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation/snapshot server timestamp"
+        }
+      },
+      "required": [
+        "ownerId",
+        "projectName",
+        "ceilingHeightCm",
+        "wallThicknessCm",
+        "unit",
+        "autoSnapAngles",
+        "snapToleranceDeg",
+        "forceClose",
+        "edges",
+        "elements",
+        "summary",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -395,6 +508,12 @@
         "$ref": "#/entities/SharedFloorplanDocument"
       },
       "description": "Email-shared floorplan documents accessible to the owner and listed verified recipient emails (editor or viewer)."
+    },
+    "/public_links/{linkId}": {
+      "schema": {
+        "$ref": "#/entities/PublicShareLinkDocument"
+      },
+      "description": "Public read-only short-link floorplan snapshots keyed by 8+ char unguessable link IDs (no listing allowed, no PII)."
     }
   }
 }

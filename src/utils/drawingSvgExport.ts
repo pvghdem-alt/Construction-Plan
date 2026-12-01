@@ -358,9 +358,28 @@ export function buildFloorplan2DSvgString(
       }
     }
 
-    // 4-side wall clearance rays if enabled on element
+    // 4-side neighbor clearance rays + crosshair if enabled on element
     if (element.showWallDistances) {
-      const clearances = computeElementWallClearances(pl, solved, project.wallThicknessCm);
+      const clearances = computeElementWallClearances(
+        pl,
+        solved,
+        project.wallThicknessCm,
+        placements
+      );
+      const leftRay = clearances.rays.find((r) => r.side === 'left');
+      const rightRay = clearances.rays.find((r) => r.side === 'right');
+      const backRay = clearances.rays.find((r) => r.side === 'back');
+      const frontRay = clearances.rays.find((r) => r.side === 'front');
+      if (leftRay && rightRay) {
+        parts.push(
+          `<line x1="${leftRay.start.x}" y1="${leftRay.start.y}" x2="${rightRay.start.x}" y2="${rightRay.start.y}" stroke="#0f766e" stroke-opacity="0.55" stroke-width="${1.1 * s}" stroke-dasharray="${3 * s} ${2.5 * s}" />`
+        );
+      }
+      if (backRay && frontRay) {
+        parts.push(
+          `<line x1="${backRay.start.x}" y1="${backRay.start.y}" x2="${frontRay.start.x}" y2="${frontRay.start.y}" stroke="#0f766e" stroke-opacity="0.55" stroke-width="${1.1 * s}" stroke-dasharray="${3 * s} ${2.5 * s}" />`
+        );
+      }
       for (const ray of clearances.rays) {
         if (ray.distanceCm < 1) continue;
         parts.push(

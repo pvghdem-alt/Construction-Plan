@@ -12,6 +12,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidShortLinkId(id) {
+      return id is string && id.size() >= 8 && id.size() <= 32 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -107,6 +111,48 @@ service cloud.firestore {
           'updatedAt'
         ]) &&
         data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && data.ownerId.size() <= 128 &&
+        hasValidFloorplanBody(data);
+    }
+
+    function isValidPublicShareLink(data) {
+      return data.keys().hasAll([
+          'ownerId',
+          'projectName',
+          'ceilingHeightCm',
+          'wallThicknessCm',
+          'unit',
+          'autoSnapAngles',
+          'snapToleranceDeg',
+          'forceClose',
+          'edges',
+          'elements',
+          'summary',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'projectName',
+          'ceilingHeightCm',
+          'wallThicknessCm',
+          'unit',
+          'autoSnapAngles',
+          'snapToleranceDeg',
+          'forceClose',
+          'analysisNotes',
+          'edges',
+          'interiorWalls',
+          'elements',
+          'sectionLines',
+          'wallColor',
+          'floorColor',
+          'layers',
+          'quoteItems',
+          'summary',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
         hasValidFloorplanBody(data);
     }
 
@@ -383,6 +429,17 @@ service cloud.firestore {
           )
         );
       allow delete: if isSignedIn() && isValidId(shareId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /public_links/{linkId} {
+      allow get: if isValidShortLinkId(linkId);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidShortLinkId(linkId) &&
+        isValidPublicShareLink(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidShortLinkId(linkId) && existing().ownerId == request.auth.uid;
     }
   }
 }

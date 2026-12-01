@@ -58,6 +58,7 @@ import type {
 } from '../types/floorplan';
 import {
   buildDoorSwing,
+  computeElementWallClearances,
   DEFAULT_FLOOR_COLOR,
   DEFAULT_FLOORPLAN_LAYERS,
   DEFAULT_WALL_COLOR,
@@ -66,11 +67,13 @@ import {
   ELEMENT_KIND_DEFAULTS,
   FLOOR_COLOR_PRESETS,
   formatDimension,
+  getCrosshairScreenControls,
   getDefaultLayerIdForKind,
   getEffectiveLayers,
   parseDoorSwing,
   resolveElementEffectiveColor,
   resolveElementLayer,
+  resolveElementPlacements,
   rotateElementAngle,
   sanitizeHexColor,
   WALL_COLOR_PRESETS,
@@ -418,7 +421,6 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
         side: 'inside',
         layerId: assignedLayerId,
         ...(kind === 'door' ? { swingDirection: 'inward-right' as DoorSwing } : {}),
-        ...(kind === 'bed' ? { showClearance: true } : {}),
         ...(isLightingElementKind(kind) ? { lightOn: true } : {}),
       };
       return { ...prev, elements: [...prev.elements, newEl] };
@@ -1741,9 +1743,6 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                                   ...(nextKind === 'door' || nextKind === 'window'
                                     ? { placement: 'wall' }
                                     : {}),
-                                  ...(nextKind === 'bed' && el.showClearance === undefined
-                                    ? { showClearance: nextDefs.showClearance ?? true }
-                                    : {}),
                                 });
                               }}
                               className="px-2 py-1 text-xs font-medium bg-slate-50 border border-slate-200 rounded"
@@ -2385,31 +2384,127 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                         </div>
                       )}
 
-                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-0.5">
-                        <label className="flex items-center gap-1.5 text-xs text-teal-800 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(el.showWallDistances)}
-                            onChange={(e) =>
-                              updateElement(el.id, { showWallDistances: e.target.checked })
-                            }
-                            className="accent-teal-600 rounded"
-                          />
-                          <span>顯示四邊距牆距離</span>
-                        </label>
-                        {el.kind === 'bed' && (
+                      <div className="space-y-2 pt-0.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <label className="flex items-center gap-1.5 text-xs text-teal-800 cursor-pointer">
                             <input
                               type="checkbox"
-                              checked={Boolean(el.showClearance)}
+                              checked={Boolean(el.showWallDistances)}
                               onChange={(e) =>
-                                updateElement(el.id, { showClearance: e.target.checked })
+                                updateElement(el.id, { showWallDistances: e.target.checked })
                               }
                               className="accent-teal-600 rounded"
                             />
-                            <span>顯示 75 cm 照護動線</span>
+                            <span>顯示四邊鄰距</span>
                           </label>
-                        )}
+                          {el.showWallDistances && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateElement(el.id, {
+                                  wallDistanceOffsetU: 0,
+                                  wallDistanceOffsetV: 0,
+                                })
+                              }
+                              className="px-2 py-0.5 rounded text-[11px] font-medium bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100"
+                            >
+                              十字線置中
+                            </button>
+                          )}
+                        </div>
+
+                        {el.showWallDistances &&
+                          (() => {
+                            const placementsNow = resolveElementPlacements(
+                              project.elements,
+                              solved
+                            );
+                            const currentPl = placementsNow.find(
+                              (p) => p.element.id === el.id
+                            );
+                            if (!currentPl) return null;
+                            const screenCtrl = getCrosshairScreenControls(currentPl);
+                            const clearance = computeElementWallClearances(
+                              currentPl,
+                              solved,
+                              project.wallThicknessCm,
+                              placementsNow
+                            );
+                            return (
+                              <div className="rounded-md bg-teal-50/70 border border-teal-200/80 p-2 space-y-1.5">
+                                <div className="text-[11px] text-teal-900 font-medium">
+                                  調整四邊鄰距十字線（亦可於 2D 圖直接拖曳）
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                  <label className="block text-[10.5px] text-teal-800">
+                                    <div className="flex items-center justify-between mb-0.5">
+                                      <span>水平線位置</span>
+                                      <span className="font-mono tabular-nums">
+                                        {screenCtrl.horizontalPercent}%
+                                      </span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      min={0}
+                                      max={100}
+                                      step={1}
+                                      aria-label={`${el.name} 水平線位置`}
+                                      value={screenCtrl.horizontalPercent}
+                                      onChange={(e) => {
+                                        const next = screenCtrl.withHorizontalPercent(
+                                          Number(e.target.value)
+                                        );
+                                        updateElement(el.id, {
+                                          wallDistanceOffsetU: next.offsetU,
+                                          wallDistanceOffsetV: next.offsetV,
+                                        });
+                                      }}
+                                      className="w-full accent-teal-600 h-1.5 cursor-pointer"
+                                    />
+                                  </label>
+                                  <label className="block text-[10.5px] text-teal-800">
+                                    <div className="flex items-center justify-between mb-0.5">
+                                      <span>垂直線位置</span>
+                                      <span className="font-mono tabular-nums">
+                                        {screenCtrl.verticalPercent}%
+                                      </span>
+                                    </div>
+                                    <input
+                                      type="range"
+                                      min={0}
+                                      max={100}
+                                      step={1}
+                                      aria-label={`${el.name} 垂直線位置`}
+                                      value={screenCtrl.verticalPercent}
+                                      onChange={(e) => {
+                                        const next = screenCtrl.withVerticalPercent(
+                                          Number(e.target.value)
+                                        );
+                                        updateElement(el.id, {
+                                          wallDistanceOffsetU: next.offsetU,
+                                          wallDistanceOffsetV: next.offsetV,
+                                        });
+                                      }}
+                                      className="w-full accent-teal-600 h-1.5 cursor-pointer"
+                                    />
+                                  </label>
+                                </div>
+                                {clearance.rays.length > 0 && (
+                                  <div className="flex flex-wrap gap-1 pt-0.5">
+                                    {clearance.rays.map((ray) => (
+                                      <span
+                                        key={ray.side}
+                                        className="px-1.5 py-0.5 rounded bg-white border border-teal-200 text-[10px] text-teal-900 font-mono tabular-nums"
+                                      >
+                                        {ray.sideLabel}→{ray.wallLabel}:{' '}
+                                        {formatDimension(ray.distanceCm, project.unit)}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                       </div>
                         </div>
                       )}

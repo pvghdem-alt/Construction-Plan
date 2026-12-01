@@ -32,6 +32,7 @@ import { formatFirebaseAuthError } from './utils/authErrorMessages';
 import {
   deleteCloudFloorplan,
   ensureUserProfile,
+  fetchPublicShareLink,
   revokeCloudFloorplanShareEmail,
   saveNewCloudFloorplan,
   shareCloudFloorplanWithEmails,
@@ -111,28 +112,37 @@ import {
   decodeShareToken,
   decodeShareTokenSync,
   extractShareTokenFromLocation,
+  extractShortShareIdFromLocation,
 } from './utils/shareLink';
 
 function resolveInitialSharedState(): {
   project: FloorplanProject;
   isReadOnly: boolean;
+  pendingShortLink: boolean;
 } {
   if (typeof window !== 'undefined') {
+    const shortId = extractShortShareIdFromLocation(window.location.hash, window.location.search);
+    if (shortId) {
+      return { project: ATTACHED_SKETCH_PRESET, isReadOnly: true, pendingShortLink: true };
+    }
     const token = extractShareTokenFromLocation(window.location.hash, window.location.search);
     if (token) {
       const syncDecoded = decodeShareTokenSync(token);
       if (syncDecoded) {
-        return { project: syncDecoded, isReadOnly: true };
+        return { project: syncDecoded, isReadOnly: true, pendingShortLink: false };
       }
-      return { project: ATTACHED_SKETCH_PRESET, isReadOnly: true };
+      return { project: ATTACHED_SKETCH_PRESET, isReadOnly: true, pendingShortLink: false };
     }
   }
-  return { project: ATTACHED_SKETCH_PRESET, isReadOnly: false };
+  return { project: ATTACHED_SKETCH_PRESET, isReadOnly: false, pendingShortLink: false };
 }
 
 export default function App() {
   const initialShared = useMemo(() => resolveInitialSharedState(), []);
   const [isReadOnly, setIsReadOnly] = useState<boolean>(initialShared.isReadOnly);
+  const [isLoadingSharedLink, setIsLoadingSharedLink] = useState<boolean>(
+    initialShared.pendingShortLink
+  );
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [history, setHistory] = useState<HistoryState<FloorplanProject>>(() =>
     createHistory(initialShared.project)
@@ -250,27 +260,61 @@ export default function App() {
     };
   }, []);
 
-  // Load compressed (#share=z:...) or updated share tokens on mount and hashchange
+  // Load short-link (?s=...) or compressed (#share=z:...) read-only tokens on mount and hashchange
   useEffect(() => {
     let active = true;
+    const applyReadOnlyProject = (decoded: FloorplanProject) => {
+      setIsReadOnly(true);
+      setShareModalOpen(false);
+      setCloudModalOpen(false);
+      setEditingElementId(null);
+      setSectionDrawMode(false);
+      setSelectedEdgeId(null);
+      setSelectedElementId(null);
+      setSelectedSectionId(decoded.sectionLines?.[0]?.id ?? null);
+      setHistory(createHistory(decoded));
+    };
+
     const applyFromLocation = async () => {
+      const shortId = extractShortShareIdFromLocation(
+        window.location.hash,
+        window.location.search
+      );
+      if (shortId) {
+        setIsReadOnly(true);
+        setIsLoadingSharedLink(true);
+        try {
+          const fetched = await fetchPublicShareLink(shortId);
+          if (!active) return;
+          if (fetched) {
+            applyReadOnlyProject(fetched);
+          } else {
+            setIsReadOnly(false);
+            showToast('找不到此分享連結，或該連結已被移除');
+          }
+        } catch {
+          if (!active) return;
+          setIsReadOnly(false);
+          showToast('讀取分享短網址失敗，已切換回一般編輯模式');
+        } finally {
+          if (active) {
+            setIsLoadingSharedLink(false);
+          }
+        }
+        return;
+      }
+
       const token = extractShareTokenFromLocation(window.location.hash, window.location.search);
       if (!token) {
+        setIsLoadingSharedLink(false);
         setIsReadOnly(false);
         return;
       }
       const decoded = await decodeShareToken(token);
       if (!active) return;
+      setIsLoadingSharedLink(false);
       if (decoded) {
-        setIsReadOnly(true);
-        setShareModalOpen(false);
-        setCloudModalOpen(false);
-        setEditingElementId(null);
-        setSectionDrawMode(false);
-        setSelectedEdgeId(null);
-        setSelectedElementId(null);
-        setSelectedSectionId(decoded.sectionLines?.[0]?.id ?? null);
-        setHistory(createHistory(decoded));
+        applyReadOnlyProject(decoded);
       } else {
         setIsReadOnly(false);
         showToast('分享連結無效或已損毀，已切換回一般編輯模式');
@@ -751,6 +795,27 @@ export default function App() {
       }));
     },
     [setProject]
+  );
+
+  const handleUpdateElementClearanceOffsets = useCallback(
+    (elementId: string, offsetU: number, offsetV: number) => {
+      const clampedU = Math.round(Math.max(-0.5, Math.min(0.5, offsetU)) * 1000) / 1000;
+      const clampedV = Math.round(Math.max(-0.5, Math.min(0.5, offsetV)) * 1000) / 1000;
+      const apply = interactionBaselineRef.current ? previewProject : setProject;
+      apply((prev) => ({
+        ...prev,
+        elements: prev.elements.map((el) =>
+          el.id === elementId
+            ? {
+                ...el,
+                wallDistanceOffsetU: clampedU,
+                wallDistanceOffsetV: clampedV,
+              }
+            : el
+        ),
+      }));
+    },
+    [previewProject, setProject]
   );
 
   const handleToggleLight = useCallback(
@@ -1552,6 +1617,9 @@ export default function App() {
                 onDoubleClickElement={isReadOnly ? undefined : setEditingElementId}
                 onDeleteElement={isReadOnly ? undefined : handleDeleteElement}
                 onToggleWallDistances={isReadOnly ? undefined : handleToggleWallDistances}
+                onUpdateElementClearanceOffsets={
+                  isReadOnly ? undefined : handleUpdateElementClearanceOffsets
+                }
                 onToggleLight={isReadOnly ? undefined : handleToggleLight}
                 onCopyElement={isReadOnly ? undefined : handleCopyElement}
                 onCreateSectionLine={isReadOnly ? undefined : handleCreateSectionLine}
@@ -1604,6 +1672,9 @@ export default function App() {
                     onDoubleClickElement={isReadOnly ? undefined : setEditingElementId}
                     onDeleteElement={isReadOnly ? undefined : handleDeleteElement}
                     onToggleWallDistances={isReadOnly ? undefined : handleToggleWallDistances}
+                    onUpdateElementClearanceOffsets={
+                      isReadOnly ? undefined : handleUpdateElementClearanceOffsets
+                    }
                     onToggleLight={isReadOnly ? undefined : handleToggleLight}
                     onCopyElement={isReadOnly ? undefined : handleCopyElement}
                     onCreateSectionLine={isReadOnly ? undefined : handleCreateSectionLine}
@@ -1678,6 +1749,18 @@ export default function App() {
               />
             )}
 
+            {isLoadingSharedLink && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="absolute inset-0 z-40 flex items-center justify-center bg-slate-50/90 backdrop-blur-[2px]"
+              >
+                <div className="px-4 py-3 rounded-xl bg-white border border-slate-200 shadow-sm text-xs font-medium text-slate-700">
+                  正在載入分享平面圖...
+                </div>
+              </div>
+            )}
+
             {actionToast && (
               <div
                 role="status"
@@ -1698,6 +1781,13 @@ export default function App() {
             isOpen={shareModalOpen}
             onClose={() => setShareModalOpen(false)}
             project={project}
+            solved={solved}
+            user={user}
+            onSignIn={handleSignIn}
+            onOpenCloudAuth={() => {
+              setShareModalOpen(false);
+              setCloudModalOpen(true);
+            }}
           />
 
           <CloudStorageModal

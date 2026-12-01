@@ -18,6 +18,7 @@ import {
   ELEMENT_KIND_DEFAULTS,
   flipDoorSwing,
   formatDimension,
+  getCrosshairScreenControls,
   getDefaultLayerIdForKind,
   getDoorSwingLabel,
   getEffectiveLayers,
@@ -41,12 +42,17 @@ import {
 import { buildElevationSvgString, buildFloorplan2DSvgString } from './drawingSvgExport';
 import {
   buildGitHubPagesShareUrl,
+  buildShortShareUrl,
+  compactProjectForShare,
   decodeShareToken,
   decodeShareTokenSync,
   encodeShareToken,
   encodeShareTokenSync,
   extractShareTokenFromLocation,
+  extractShortShareIdFromLocation,
+  generateShortShareId,
   sanitizeSharedProject,
+  SHORT_LINK_ID_REGEX,
 } from './shareLink';
 import {
   commitBaselineToHistory,
@@ -1424,4 +1430,147 @@ test('firstPersonNavigation spawns at ~160cm, collides with walls & closed doors
   const rightYaw = -Math.PI / 2;
   const fwdRight = getForward2DFromYaw(rightYaw);
   assert.ok(fwdRight.x > 0.99 && Math.abs(fwdRight.y) < 1e-6);
+});
+
+test('bed defaults omit dashed clearance box and 4-side neighbor clearances track elements and adjustable crosshair lines', () => {
+  assert.equal(ELEMENT_KIND_DEFAULTS.bed.showClearance, undefined);
+  const careBed = CARE_ROOM_PRESET.elements.find((e) => e.kind === 'bed')!;
+  assert.equal(careBed.showClearance, undefined);
+
+  // Build room with bed (anchored at top wall x:160..260, y:0..215), cabinet right beside it (x:280..335, y:0..50),
+  // table below foot (x:240..350, y:335..395), and overhead ceiling light at (210, 150, z=255)
+  const ceilingLamp = {
+    id: 'lamp-overhead',
+    kind: 'panel_light' as const,
+    name: '吸頂平板燈',
+    placement: 'free' as const,
+    edgeId: 'cw1',
+    offsetCm: 0,
+    xCm: 210,
+    yCm: 260,
+    widthCm: 60,
+    depthCm: 60,
+    heightCm: 8,
+    elevationCm: 255,
+    side: 'inside' as const,
+  };
+  const project = {
+    ...CARE_ROOM_PRESET,
+    elements: [...CARE_ROOM_PRESET.elements, ceilingLamp],
+  };
+  const solved = solveFloorplan(project);
+  const placements = resolveElementPlacements(project.elements, solved);
+  const bedPl = placements.find((p) => p.element.id === 'cel-bed')!;
+
+  // At default crosshair (u=0, v=0 => horizontal line at y=107.5, vertical line at x=210):
+  // - Right ray at y=107.5 misses the 50cm-deep cabinet (y:0..50) and hits east wall (420 - 260 = 160)
+  // - Front ray at x=210 misses the table (x:240..350) and ceiling lamp is ignored, hitting south wall (480 - 215 = 265)
+  const centerClearance = computeElementWallClearances(
+    bedPl,
+    solved,
+    project.wallThicknessCm,
+    placements
+  );
+  const centerRight = centerClearance.rays.find((r) => r.side === 'right')!;
+  const centerFront = centerClearance.rays.find((r) => r.side === 'front')!;
+  assert.equal(centerRight.targetKind, 'wall');
+  assert.ok(Math.abs(centerRight.distanceCm - 160) < 0.5);
+  assert.equal(centerFront.targetKind, 'wall');
+  assert.ok(Math.abs(centerFront.distanceCm - 265) < 0.5);
+
+  // Now move crosshair: shift vertical line toward right side (u=+0.4 => x=250, aligned with table x:240..350)
+  // and shift horizontal line toward top (v=-0.4 => y=21.5, aligned with cabinet y:0..50)
+  const shiftedProject = {
+    ...project,
+    elements: project.elements.map((e) =>
+      e.id === 'cel-bed'
+        ? {
+            ...e,
+            showWallDistances: true,
+            wallDistanceOffsetU: 0.4,
+            wallDistanceOffsetV: -0.4,
+          }
+        : e
+    ),
+  };
+  const shiftedPlacements = resolveElementPlacements(shiftedProject.elements, solved);
+  const shiftedBedPl = shiftedPlacements.find((p) => p.element.id === 'cel-bed')!;
+  const shiftedClearance = computeElementWallClearances(
+    shiftedBedPl,
+    solved,
+    shiftedProject.wallThicknessCm,
+    shiftedPlacements
+  );
+  const shiftedRight = shiftedClearance.rays.find((r) => r.side === 'right')!;
+  const shiftedFront = shiftedClearance.rays.find((r) => r.side === 'front')!;
+  assert.equal(shiftedRight.targetKind, 'element');
+  assert.equal(shiftedRight.wallLabel, '床頭置物櫃');
+  assert.ok(Math.abs(shiftedRight.distanceCm - 20) < 0.5);
+  assert.equal(shiftedFront.targetKind, 'element');
+  assert.equal(shiftedFront.wallLabel, '會客／工作桌');
+  assert.ok(Math.abs(shiftedFront.distanceCm - (335 - 215)) < 0.5);
+
+  // Screen-space crosshair helper works cleanly even on a 270°-rotated element
+  const rotatedBed = {
+    ...shiftedBedPl,
+    tangent: { x: 0, y: -1 },
+    facingNormal: { x: 1, y: 0 },
+  };
+  const screenCtrl = getCrosshairScreenControls(rotatedBed);
+  assert.equal(screenCtrl.verticalPercent, 10); // v = -0.4 -> 10% from left edge
+  assert.equal(screenCtrl.horizontalPercent, 10); // u = +0.4 with tangent.y = -1 -> 10% from top edge
+  const updatedFromSlider = screenCtrl.withHorizontalPercent(80);
+  assert.ok(Math.abs(updatedFromSlider.offsetU - -0.3) < 1e-6);
+
+  // Share link preserves crosshair offsets clamped to [-0.5, 0.5]
+  const sanitized = sanitizeSharedProject({
+    ...shiftedProject,
+    elements: shiftedProject.elements.map((e) =>
+      e.id === 'cel-bed'
+        ? { ...e, wallDistanceOffsetU: 1.5, wallDistanceOffsetV: -0.9 }
+        : e
+    ),
+  });
+  assert.ok(sanitized);
+  const sanitizedBed = sanitized.elements.find((e) => e.id === 'cel-bed')!;
+  assert.equal(sanitizedBed.wallDistanceOffsetU, 0.5);
+  assert.equal(sanitizedBed.wallDistanceOffsetV, -0.5);
+});
+
+test('short share link helpers generate compact ?s= URLs and validate IDs safely', async () => {
+  const idA = generateShortShareId();
+  const idB = generateShortShareId();
+  assert.equal(idA.length, 8);
+  assert.ok(SHORT_LINK_ID_REGEX.test(idA));
+  assert.notEqual(idA, idB);
+
+  const shortUrl = buildShortShareUrl(
+    'https://ais-pre-example.run.app/?foo=bar#oldHash',
+    idA
+  );
+  assert.equal(shortUrl, `https://ais-pre-example.run.app/?s=${idA}`);
+  assert.ok(shortUrl.length < 60);
+
+  const parsed = new URL(shortUrl);
+  assert.equal(extractShortShareIdFromLocation(parsed.hash, parsed.search), idA);
+  assert.equal(extractShortShareIdFromLocation(`#s=${idB}`, ''), idB);
+
+  // Reject malformed / short / overlong IDs
+  assert.equal(extractShortShareIdFromLocation('', '?s=abc'), null);
+  assert.equal(extractShortShareIdFromLocation('', '?s=bad$id!123'), null);
+  assert.equal(
+    extractShortShareIdFromLocation('', `?s=${'a'.repeat(40)}`),
+    null
+  );
+
+  // Compact share payload strips defaults while preserving complete sanitized fidelity
+  const compacted = compactProjectForShare(CARE_ROOM_PRESET);
+  assert.equal(compacted.wallThicknessCm, undefined);
+  assert.equal(compacted.unit, undefined);
+  const compactToken = await encodeShareToken(CARE_ROOM_PRESET);
+  const decodedCompact = await decodeShareToken(compactToken);
+  assert.ok(decodedCompact);
+  assert.equal(decodedCompact.wallThicknessCm, 12);
+  assert.equal(decodedCompact.unit, 'cm');
+  assert.equal(decodedCompact.elements.length, CARE_ROOM_PRESET.elements.length);
 });

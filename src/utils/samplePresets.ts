@@ -208,7 +208,6 @@ export const CARE_ROOM_PRESET: FloorplanProject = {
       heightCm: 62,
       elevationCm: 0,
       side: 'inside',
-      showClearance: true,
     },
     {
       id: 'cel-cab',

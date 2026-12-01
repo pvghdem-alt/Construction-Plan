@@ -1,8 +1,22 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Copy, ExternalLink, Lock, Share2, X } from 'lucide-react';
-import type { FloorplanProject } from '../types/floorplan';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Link2,
+  Loader2,
+  Lock,
+  LogIn,
+  RefreshCw,
+  Share2,
+  X,
+} from 'lucide-react';
+import type { User } from 'firebase/auth';
+import type { FloorplanProject, SolvedFloorplan } from '../types/floorplan';
+import { createPublicShareLink } from '../services/cloudFloorplans';
 import {
   buildGitHubPagesShareUrl,
+  buildShortShareUrl,
   encodeShareToken,
   encodeShareTokenSync,
 } from '../utils/shareLink';
@@ -11,29 +25,46 @@ interface ShareModalProps {
   isOpen: boolean;
   onClose: () => void;
   project: FloorplanProject;
+  solved: SolvedFloorplan;
+  user: User | null;
+  onSignIn: () => Promise<void>;
+  onOpenCloudAuth?: () => void;
 }
 
 export const ShareModal: React.FC<ShareModalProps> = ({
   isOpen,
   onClose,
   project,
+  solved,
+  user,
+  onSignIn,
+  onOpenCloudAuth,
 }) => {
-  const [shareUrl, setShareUrl] = useState('');
+  const [offlineUrl, setOfflineUrl] = useState('');
+  const [shortUrl, setShortUrl] = useState('');
+  const [linkMode, setLinkMode] = useState<'short' | 'offline'>('short');
+  const [isCreatingShort, setIsCreatingShort] = useState(false);
+  const [shortError, setShortError] = useState<string | null>(null);
+  const [isSigningIn, setIsSigningIn] = useState(false);
   const [copied, setCopied] = useState(false);
 
+  // Cache short IDs by (uid + serialized project) during this session so reopening avoids duplicates
+  const shortIdCacheRef = useRef<Map<string, string>>(new Map());
+  const projectSignature = useMemo(() => JSON.stringify(project), [project]);
+  const isVerifiedUser = Boolean(user && user.emailVerified);
+
+  // Compute compact offline URL as immediate baseline/fallback
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
     setCopied(false);
 
-    // Immediate sync fallback so the URL is ready right away
     const syncToken = encodeShareTokenSync(project);
-    setShareUrl(buildGitHubPagesShareUrl(window.location.href, syncToken));
+    setOfflineUrl(buildGitHubPagesShareUrl(window.location.href, syncToken));
 
-    // Upgrade to shorter deflate-compressed token asynchronously if supported
     void encodeShareToken(project).then((token) => {
       if (!cancelled) {
-        setShareUrl(buildGitHubPagesShareUrl(window.location.href, token));
+        setOfflineUrl(buildGitHubPagesShareUrl(window.location.href, token));
       }
     });
 
@@ -41,6 +72,47 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       cancelled = true;
     };
   }, [isOpen, project]);
+
+  const generateShortLink = useCallback(async () => {
+    if (!user || !user.emailVerified) return;
+    const cacheKey = `${user.uid}:${projectSignature}`;
+    const cachedId = shortIdCacheRef.current.get(cacheKey);
+    if (cachedId) {
+      setShortUrl(buildShortShareUrl(window.location.href, cachedId));
+      setShortError(null);
+      setLinkMode('short');
+      return;
+    }
+
+    setIsCreatingShort(true);
+    setShortError(null);
+    try {
+      const shortId = await createPublicShareLink(user.uid, project, solved);
+      shortIdCacheRef.current.set(cacheKey, shortId);
+      setShortUrl(buildShortShareUrl(window.location.href, shortId));
+      setLinkMode('short');
+    } catch (err) {
+      setShortError(
+        err instanceof Error
+          ? '無法建立雲端短連結，已暫時改用離線編碼網址。'
+          : '建立短連結失敗，已暫時改用離線編碼網址。'
+      );
+      setLinkMode('offline');
+    } finally {
+      setIsCreatingShort(false);
+    }
+  }, [user, projectSignature, project, solved]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (isVerifiedUser) {
+      void generateShortLink();
+    } else {
+      setShortUrl('');
+      setShortError(null);
+      setLinkMode('offline');
+    }
+  }, [isOpen, isVerifiedUser, generateShortLink]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -56,14 +128,17 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
   if (!isOpen) return null;
 
+  const activeUrl =
+    linkMode === 'short' && shortUrl ? shortUrl : offlineUrl;
+
   const handleCopy = async () => {
-    if (!shareUrl) return;
+    if (!activeUrl) return;
     try {
-      await navigator.clipboard.writeText(shareUrl);
+      await navigator.clipboard.writeText(activeUrl);
       setCopied(true);
     } catch {
       const textarea = document.createElement('textarea');
-      textarea.value = shareUrl;
+      textarea.value = activeUrl;
       textarea.style.position = 'fixed';
       textarea.style.opacity = '0';
       document.body.appendChild(textarea);
@@ -73,6 +148,15 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       setCopied(true);
     }
     setTimeout(() => setCopied(false), 2200);
+  };
+
+  const handleQuickGoogleSignIn = async () => {
+    setIsSigningIn(true);
+    try {
+      await onSignIn();
+    } finally {
+      setIsSigningIn(false);
+    }
   };
 
   return (
@@ -92,7 +176,7 @@ export const ShareModal: React.FC<ShareModalProps> = ({
           <div className="flex items-center gap-2">
             <Share2 className="w-4 h-4 text-emerald-600" />
             <h2 id="share-modal-title" className="text-sm font-bold text-slate-900">
-              分享唯讀檢視連結（GitHub Pages 適用）
+              分享唯讀檢視連結
             </h2>
           </div>
           <button
@@ -111,37 +195,122 @@ export const ShareModal: React.FC<ShareModalProps> = ({
             <div>
               <p className="font-semibold">第三方僅能檢視，無法編輯或覆蓋您的圖稿</p>
               <p className="text-emerald-800 mt-0.5">
-                連結已將目前平面圖幾何、門窗（含推開/橫拉方向）、家具與剖面線編碼於網址中，部署到 GitHub Pages 靜態網站後即可直接免登入開啟。
+                {linkMode === 'short' && shortUrl
+                  ? '已自動將目前空間配置儲存為極短分享網址，對方無須登入即可直接開啟檢視。'
+                  : '支援 2D 平面圖、3D 空間、並排檢視、立面圖與估價單檢視，對方無須登入即可開啟。'}
               </p>
             </div>
           </div>
 
-          <div>
-            <label
-              htmlFor="share-readonly-url-input"
-              className="block text-xs font-medium text-slate-700 mb-1"
-            >
-              唯讀分享網址（長度 {shareUrl.length} 字元）
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                id="share-readonly-url-input"
-                type="text"
-                readOnly
-                value={shareUrl}
-                onFocus={(e) => e.currentTarget.select()}
-                className="flex-1 min-w-0 px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-              />
+          {!isVerifiedUser && (
+            <div className="p-3.5 rounded-lg bg-blue-50 border border-blue-200 space-y-2.5">
+              <div className="flex items-start gap-2 text-xs text-blue-950">
+                <Link2 className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">登入即可縮短為 8 碼極短網址（約 80 字元）</p>
+                  <p className="text-blue-800 mt-0.5 leading-relaxed">
+                    未登入時系統會將整個平面圖壓縮進網址，因此字數較長。登入雲端帳號後，連結會自動縮短為 <span className="font-mono font-semibold">?s=xxxxxxxx</span>。
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSigningIn}
+                  onClick={handleQuickGoogleSignIn}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-60 transition-colors"
+                >
+                  {isSigningIn ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <LogIn className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isSigningIn ? '登入中...' : '登入 Google 產生極短連結'}</span>
+                </button>
+                {onOpenCloudAuth && (
+                  <button
+                    type="button"
+                    onClick={onOpenCloudAuth}
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-blue-800 bg-white border border-blue-200 hover:bg-blue-100/70 transition-colors"
+                  >
+                    使用 Email 登入
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {shortError && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              <span>{shortError}</span>
               <button
                 type="button"
+                onClick={() => void generateShortLink()}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 font-medium shrink-0"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>重試</span>
+              </button>
+            </div>
+          )}
+
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label
+                htmlFor="share-readonly-url-input"
+                className="text-xs font-medium text-slate-700 flex items-center gap-1.5"
+              >
+                <span>
+                  {linkMode === 'short' && shortUrl
+                    ? '極短唯讀分享網址'
+                    : '離線編碼分享網址'}
+                </span>
+                <span className="text-slate-500 font-mono tabular-nums">
+                  （{activeUrl.length} 字元）
+                </span>
+              </label>
+
+              {isVerifiedUser && shortUrl && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLinkMode((prev) => (prev === 'short' ? 'offline' : 'short'))
+                  }
+                  className="text-[11px] font-medium text-slate-500 hover:text-slate-800 underline underline-offset-2"
+                >
+                  {linkMode === 'short' ? '改用離線完整網址' : '切回極短網址'}
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <input
+                  id="share-readonly-url-input"
+                  type="text"
+                  readOnly
+                  value={isCreatingShort ? '正在產生極短分享網址...' : activeUrl}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="w-full px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={isCreatingShort || !activeUrl}
                 onClick={handleCopy}
-                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
                   copied
                     ? 'bg-emerald-600 text-white'
                     : 'bg-slate-900 text-white hover:bg-slate-800'
                 }`}
               >
-                {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {isCreatingShort ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : copied ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
                 <span>{copied ? '已複製連結' : '複製連結'}</span>
               </button>
             </div>
@@ -156,10 +325,12 @@ export const ShareModal: React.FC<ShareModalProps> = ({
 
           <div className="flex items-center justify-between pt-1">
             <a
-              href={shareUrl}
+              href={activeUrl || '#'}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-colors"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 transition-colors ${
+                isCreatingShort || !activeUrl ? 'pointer-events-none opacity-50' : ''
+              }`}
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span>在新分頁預覽唯讀檢視</span>

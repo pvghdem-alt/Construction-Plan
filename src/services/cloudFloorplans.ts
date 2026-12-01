@@ -42,6 +42,11 @@ import {
   resolveLatestFloorplanForOwner,
   type ShareAccessLevel,
 } from '../utils/cloudShareHelpers';
+import {
+  generateShortShareId,
+  sanitizeSharedProject,
+  SHORT_LINK_ID_REGEX,
+} from '../utils/shareLink';
 
 export interface CloudFloorplanRecord {
   id: string;
@@ -135,6 +140,14 @@ function sanitizeElement(el: FloorplanElement, idx: number): Record<string, unkn
   }
   if (typeof el.showWallDistances === 'boolean') {
     out.showWallDistances = el.showWallDistances;
+  }
+  if (typeof el.wallDistanceOffsetU === 'number' && Number.isFinite(el.wallDistanceOffsetU)) {
+    out.wallDistanceOffsetU =
+      Math.round(Math.max(-0.5, Math.min(0.5, el.wallDistanceOffsetU)) * 1000) / 1000;
+  }
+  if (typeof el.wallDistanceOffsetV === 'number' && Number.isFinite(el.wallDistanceOffsetV)) {
+    out.wallDistanceOffsetV =
+      Math.round(Math.max(-0.5, Math.min(0.5, el.wallDistanceOffsetV)) * 1000) / 1000;
   }
   if (typeof el.lightOn === 'boolean') {
     out.lightOn = el.lightOn;
@@ -680,5 +693,52 @@ export async function revokeCloudFloorplanShareEmail(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, sharePath);
+  }
+}
+
+/**
+ * Creates an immutable public read-only short-link snapshot under `/public_links/{linkId}`.
+ * Returns the 8-character short link ID (contains zero PII).
+ */
+export async function createPublicShareLink(
+  userId: string,
+  project: FloorplanProject,
+  solved: SolvedFloorplan
+): Promise<string> {
+  const shortId = generateShortShareId(8);
+  const docPath = `public_links/${shortId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      ...buildFloorplanBodyPayload(project, solved),
+      ownerId: userId,
+      createdAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'public_links', shortId), payload);
+    return shortId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, docPath);
+  }
+}
+
+/**
+ * Fetches and sanitizes a public read-only short-link snapshot without requiring login.
+ */
+export async function fetchPublicShareLink(
+  shortId: string
+): Promise<FloorplanProject | null> {
+  const cleanId = shortId.trim();
+  if (!SHORT_LINK_ID_REGEX.test(cleanId)) {
+    return null;
+  }
+  const docPath = `public_links/${cleanId}`;
+  try {
+    const snap = await getDoc(doc(db, 'public_links', cleanId));
+    if (!snap.exists()) {
+      return null;
+    }
+    const parsed = parseFloorplanDocData(snap.data() as Record<string, unknown>, '');
+    return sanitizeSharedProject(parsed.project);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, docPath);
   }
 }

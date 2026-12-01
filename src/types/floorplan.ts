@@ -158,8 +158,12 @@ export interface FloorplanElement {
   swingDirection?: DoorSwing;
   /** Show dashed care/clearance aisle outline around beds or furniture in 2D */
   showClearance?: boolean;
-  /** Show distance callouts from all 4 sides of this item to surrounding walls in 2D */
+  /** Show distance callouts from all 4 sides of this item to surrounding neighbors/walls in 2D */
   showWallDistances?: boolean;
+  /** Normalized crosshair position along local width axis (-0.5 .. +0.5, default 0) */
+  wallDistanceOffsetU?: number;
+  /** Normalized crosshair position along local depth axis (-0.5 .. +0.5, default 0) */
+  wallDistanceOffsetV?: number;
   /** Optional custom hex color override (e.g. #d9b382) */
   color?: string;
   /** Layer identifier for batch visibility & uniform layer coloring */
@@ -341,10 +345,14 @@ export interface ElementWallClearanceRay {
   distanceCm: number;
   wallId: string;
   wallLabel: string;
+  targetKind?: 'wall' | 'element';
 }
 
 export interface ElementWallClearancesResult {
   elementId: string;
+  crosshair: Point2D;
+  offsetU: number;
+  offsetV: number;
   rays: ElementWallClearanceRay[];
 }
 

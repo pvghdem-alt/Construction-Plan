@@ -78,6 +78,11 @@ interface Floorplan2DCanvasProps {
   onDoubleClickElement?: (elementId: string) => void;
   onDeleteElement?: (elementId: string) => void;
   onToggleWallDistances?: (elementId: string) => void;
+  onUpdateElementClearanceOffsets?: (
+    elementId: string,
+    offsetU: number,
+    offsetV: number
+  ) => void;
   onToggleLight?: (elementId: string) => void;
   onCopyElement?: (elementId: string) => void;
   onCreateSectionLine?: (section: SectionLine) => void;
@@ -140,6 +145,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       onDoubleClickElement,
       onDeleteElement,
       onToggleWallDistances,
+      onUpdateElementClearanceOffsets,
       onToggleLight,
       onCopyElement,
       onCreateSectionLine,
@@ -199,6 +205,17 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
     const draggingSectionEndpointRef = useRef<{
       sectionId: string;
       endpoint: 'start' | 'end';
+    } | null>(null);
+    const draggingCrosshairRef = useRef<{
+      id: string;
+      axis: 'both' | 'u' | 'v';
+      boxCenter: Point2D;
+      tangent: Point2D;
+      facingNormal: Point2D;
+      fullW: number;
+      fullD: number;
+      origU: number;
+      origV: number;
     } | null>(null);
 
     const fitToView = useCallback(() => {
@@ -487,6 +504,27 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
           return;
         }
 
+        if (draggingCrosshairRef.current && onUpdateElementClearanceOffsets) {
+          const dc = draggingCrosshairRef.current;
+          const wp = clientToWorldCm(e.clientX, e.clientY);
+          if (wp) {
+            const dx = wp.x - dc.boxCenter.x;
+            const dy = wp.y - dc.boxCenter.y;
+            const projW = dx * dc.tangent.x + dy * dc.tangent.y;
+            const projD = dx * dc.facingNormal.x + dy * dc.facingNormal.y;
+            const nextU =
+              dc.axis === 'v'
+                ? dc.origU
+                : Math.max(-0.5, Math.min(0.5, projW / Math.max(1, dc.fullW)));
+            const nextV =
+              dc.axis === 'u'
+                ? dc.origV
+                : Math.max(-0.5, Math.min(0.5, projD / Math.max(1, dc.fullD)));
+            onUpdateElementClearanceOffsets(dc.id, nextU, nextV);
+          }
+          return;
+        }
+
         if (rotatingElRef.current && onRotateElement && svgRef.current) {
           const rot = rotatingElRef.current;
           const worldPt = clientToWorldCm(e.clientX, e.clientY);
@@ -596,6 +634,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
         onDetachWallElement,
         onRotateElement,
         onUpdateSectionLine,
+        onUpdateElementClearanceOffsets,
       ]
     );
 
@@ -630,7 +669,10 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       }
 
       const hadElementInteraction = Boolean(
-        draggingElRef.current || rotatingElRef.current || draggingSectionEndpointRef.current
+        draggingElRef.current ||
+          rotatingElRef.current ||
+          draggingSectionEndpointRef.current ||
+          draggingCrosshairRef.current
       );
       const hadPanMove = panMovedRef.current;
 
@@ -651,6 +693,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       draggingElRef.current = null;
       rotatingElRef.current = null;
       draggingSectionEndpointRef.current = null;
+      draggingCrosshairRef.current = null;
     }, [
       draftSection,
       project.sectionLines,
@@ -1765,14 +1808,6 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               const bedCorners = buildRectCorners(boxCenter.x, boxCenter.y, halfW, halfD);
               const bedPts = toPts(bedCorners);
 
-              // Care clearance perimeter (75 cm around left, right, and foot)
-              const aisle = 75;
-              const clearCenterX = boxCenter.x + normalDir.x * (aisle * 0.5);
-              const clearCenterY = boxCenter.y + normalDir.y * (aisle * 0.5);
-              const clearPts = toPts(
-                buildRectCorners(clearCenterX, clearCenterY, halfW + aisle, halfD + aisle * 0.5)
-              );
-
               // Headboard along -normalDir
               const hbThick = Math.min(12, element.depthCm * 0.06);
               const hbPts = toPts(
@@ -1842,17 +1877,6 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                     onSelectEdge(null);
                   }}
                 >
-                  {element.showClearance && (
-                    <polygon
-                      points={clearPts}
-                      fill="rgba(14, 165, 233, 0.04)"
-                      stroke="#0284c7"
-                      strokeOpacity="0.55"
-                      strokeWidth={1.3 * s}
-                      strokeDasharray={`${6 * s} ${5 * s}`}
-                      className="pointer-events-none"
-                    />
-                  )}
                   <polygon
                     points={bedPts}
                     fill="#ffffff"
@@ -3128,57 +3152,191 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               );
             })}
 
-          {/* 4-Side Wall Clearances Overlay for Elements with showWallDistances enabled */}
+          {/* 4-Side Neighbor Clearances Overlay & Draggable Crosshair for Elements with showWallDistances enabled */}
           {placements
             .filter((pl) => pl.element.showWallDistances)
             .map((pl) => {
-              const result = computeElementWallClearances(pl, solved, project.wallThicknessCm);
+              const result = computeElementWallClearances(
+                pl,
+                solved,
+                project.wallThicknessCm,
+                placements
+              );
+              const isOpeningEl =
+                pl.element.kind === 'door' || pl.element.kind === 'window';
+              const fullW = pl.clampedWidthCm;
+              const fullD = isOpeningEl
+                ? Math.max(8, project.wallThicknessCm)
+                : pl.element.depthCm;
+              const leftRay = result.rays.find((r) => r.side === 'left');
+              const rightRay = result.rays.find((r) => r.side === 'right');
+              const backRay = result.rays.find((r) => r.side === 'back');
+              const frontRay = result.rays.find((r) => r.side === 'front');
+
+              const lineACursor =
+                Math.abs(pl.tangent.x) >= Math.abs(pl.tangent.y)
+                  ? 'cursor-ns-resize'
+                  : 'cursor-ew-resize';
+              const lineBCursor =
+                Math.abs(pl.facingNormal.x) >= Math.abs(pl.facingNormal.y)
+                  ? 'cursor-ns-resize'
+                  : 'cursor-ew-resize';
+
+              const startCrosshairDrag = (
+                axis: 'both' | 'u' | 'v',
+                e: React.PointerEvent<SVGElement>
+              ) => {
+                e.stopPropagation();
+                onSelectElement(pl.element.id);
+                onSelectEdge(null);
+                if (readOnly || e.button !== 0 || !onUpdateElementClearanceOffsets) return;
+                onBeginElementInteraction?.();
+                suppressNextSvgClickRef.current = true;
+                draggingCrosshairRef.current = {
+                  id: pl.element.id,
+                  axis,
+                  boxCenter: pl.boxCenter,
+                  tangent: pl.tangent,
+                  facingNormal: pl.facingNormal,
+                  fullW,
+                  fullD,
+                  origU: result.offsetU,
+                  origV: result.offsetV,
+                };
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+              };
+
               return (
-                <g key={`wall-clear-${pl.element.id}`} className="pointer-events-none">
-                  {result.rays.map((ray) => {
-                    if (ray.distanceCm < 1) return null;
-                    const mx = (ray.start.x + ray.end.x) * 0.5;
-                    const my = (ray.start.y + ray.end.y) * 0.5;
-                    const distTxt = formatDimension(ray.distanceCm, project.unit);
-                    const boxW = Math.max(46, distTxt.length * 6.8 + 10) * s;
-                    return (
-                      <g key={`ray-${pl.element.id}-${ray.side}`}>
+                <g key={`wall-clear-${pl.element.id}`}>
+                  <g className="pointer-events-none">
+                    {leftRay && rightRay && (
+                      <line
+                        x1={leftRay.start.x}
+                        y1={leftRay.start.y}
+                        x2={rightRay.start.x}
+                        y2={rightRay.start.y}
+                        stroke="#0f766e"
+                        strokeOpacity="0.65"
+                        strokeWidth={1.2 * s}
+                        strokeDasharray={`${3 * s} ${2.5 * s}`}
+                      />
+                    )}
+                    {backRay && frontRay && (
+                      <line
+                        x1={backRay.start.x}
+                        y1={backRay.start.y}
+                        x2={frontRay.start.x}
+                        y2={frontRay.start.y}
+                        stroke="#0f766e"
+                        strokeOpacity="0.65"
+                        strokeWidth={1.2 * s}
+                        strokeDasharray={`${3 * s} ${2.5 * s}`}
+                      />
+                    )}
+                    {result.rays.map((ray) => {
+                      if (ray.distanceCm < 1) return null;
+                      const mx = (ray.start.x + ray.end.x) * 0.5;
+                      const my = (ray.start.y + ray.end.y) * 0.5;
+                      const distTxt = formatDimension(ray.distanceCm, project.unit);
+                      const boxW = Math.max(46, distTxt.length * 6.8 + 10) * s;
+                      const isNeighborEl = ray.targetKind === 'element';
+                      return (
+                        <g key={`ray-${pl.element.id}-${ray.side}`}>
+                          <line
+                            x1={ray.start.x}
+                            y1={ray.start.y}
+                            x2={ray.end.x}
+                            y2={ray.end.y}
+                            stroke={isNeighborEl ? '#0284c7' : '#0d9488'}
+                            strokeWidth={1.6 * s}
+                            strokeDasharray={`${5 * s} ${3 * s}`}
+                          />
+                          <circle
+                            cx={ray.start.x}
+                            cy={ray.start.y}
+                            r={2.2 * s}
+                            fill={isNeighborEl ? '#0284c7' : '#0d9488'}
+                          />
+                          <circle
+                            cx={ray.end.x}
+                            cy={ray.end.y}
+                            r={2.8 * s}
+                            fill={isNeighborEl ? '#0369a1' : '#0f766e'}
+                          />
+                          <rect
+                            x={mx - boxW * 0.5}
+                            y={my - 8 * s}
+                            width={boxW}
+                            height={16 * s}
+                            rx={3 * s}
+                            fill={isNeighborEl ? '#f0f9ff' : '#f0fdfa'}
+                            stroke={isNeighborEl ? '#0284c7' : '#0d9488'}
+                            strokeWidth={1 * s}
+                          />
+                          <text
+                            x={mx}
+                            y={my}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            fill={isNeighborEl ? '#0369a1' : '#0f766e'}
+                            fontSize={9 * s}
+                            fontWeight="700"
+                            className="font-mono tabular-nums"
+                          >
+                            {distTxt}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </g>
+
+                  {!readOnly && onUpdateElementClearanceOffsets && (
+                    <g data-export-exclude="true">
+                      {leftRay && rightRay && (
                         <line
-                          x1={ray.start.x}
-                          y1={ray.start.y}
-                          x2={ray.end.x}
-                          y2={ray.end.y}
-                          stroke="#0d9488"
-                          strokeWidth={1.6 * s}
-                          strokeDasharray={`${5 * s} ${3 * s}`}
+                          data-interactive="true"
+                          data-testid={`clearance-line-v-${pl.element.id}`}
+                          x1={leftRay.start.x}
+                          y1={leftRay.start.y}
+                          x2={rightRay.start.x}
+                          y2={rightRay.start.y}
+                          stroke="transparent"
+                          strokeWidth={14 * s}
+                          className={lineACursor}
+                          onPointerDown={(e) => startCrosshairDrag('v', e)}
+                          onClick={(e) => e.stopPropagation()}
                         />
-                        <circle cx={ray.start.x} cy={ray.start.y} r={2.2 * s} fill="#0d9488" />
-                        <circle cx={ray.end.x} cy={ray.end.y} r={2.6 * s} fill="#0f766e" />
-                        <rect
-                          x={mx - boxW * 0.5}
-                          y={my - 8 * s}
-                          width={boxW}
-                          height={16 * s}
-                          rx={3 * s}
-                          fill="#f0fdfa"
-                          stroke="#0d9488"
-                          strokeWidth={1 * s}
+                      )}
+                      {backRay && frontRay && (
+                        <line
+                          data-interactive="true"
+                          data-testid={`clearance-line-u-${pl.element.id}`}
+                          x1={backRay.start.x}
+                          y1={backRay.start.y}
+                          x2={frontRay.start.x}
+                          y2={frontRay.start.y}
+                          stroke="transparent"
+                          strokeWidth={14 * s}
+                          className={lineBCursor}
+                          onPointerDown={(e) => startCrosshairDrag('u', e)}
+                          onClick={(e) => e.stopPropagation()}
                         />
-                        <text
-                          x={mx}
-                          y={my}
-                          textAnchor="middle"
-                          dominantBaseline="central"
-                          fill="#0f766e"
-                          fontSize={9 * s}
-                          fontWeight="700"
-                          className="font-mono tabular-nums"
-                        >
-                          {distTxt}
-                        </text>
-                      </g>
-                    );
-                  })}
+                      )}
+                      <circle
+                        data-interactive="true"
+                        data-testid={`clearance-crosshair-${pl.element.id}`}
+                        cx={result.crosshair.x}
+                        cy={result.crosshair.y}
+                        r={6.5 * s}
+                        fill="#ffffff"
+                        stroke="#0d9488"
+                        strokeWidth={2 * s}
+                        className="cursor-move"
+                        onPointerDown={(e) => startCrosshairDrag('both', e)}
+                        onClick={(e) => e.stopPropagation()}
+                      />
+                    </g>
+                  )}
                 </g>
               );
             })}
@@ -3502,20 +3660,35 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                     )}
 
                     {onToggleWallDistances && (
-                      <button
-                        type="button"
-                        aria-pressed={Boolean(el.showWallDistances)}
-                        onClick={() => onToggleWallDistances(el.id)}
-                        aria-label={`切換 ${el.name} 四邊與牆壁距離標示`}
-                        className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
-                          el.showWallDistances
-                            ? 'bg-teal-600 text-white border-teal-600'
-                            : 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100'
-                        }`}
-                      >
-                        <MoveHorizontal className="w-3 h-3" />
-                        <span>四邊牆距</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          aria-pressed={Boolean(el.showWallDistances)}
+                          onClick={() => onToggleWallDistances(el.id)}
+                          aria-label={`切換 ${el.name} 四邊鄰距標示`}
+                          className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                            el.showWallDistances
+                              ? 'bg-teal-600 text-white border-teal-600'
+                              : 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100'
+                          }`}
+                        >
+                          <MoveHorizontal className="w-3 h-3" />
+                          <span>四邊鄰距</span>
+                        </button>
+                        {el.showWallDistances &&
+                          onUpdateElementClearanceOffsets &&
+                          (Math.abs(el.wallDistanceOffsetU ?? 0) > 0.01 ||
+                            Math.abs(el.wallDistanceOffsetV ?? 0) > 0.01) && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdateElementClearanceOffsets(el.id, 0, 0)}
+                              aria-label={`重設 ${el.name} 十字線置中`}
+                              className="px-2 py-1 rounded text-xs font-medium bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition-colors whitespace-nowrap shrink-0"
+                            >
+                              十字線置中
+                            </button>
+                          )}
+                      </>
                     )}
 
                     {onCopyElement && (
