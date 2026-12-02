@@ -18,7 +18,11 @@ import {
   Lightbulb,
 } from 'lucide-react';
 import { isLightingElementKind } from '../utils/firstPersonNavigation';
-import { resolveCabinetSpecForElement } from '../utils/cabinetDesigner';
+import {
+  computeKitchenModularLayout,
+  resolveCabinetSpecForElement,
+  resolveSinkPositionForSpec,
+} from '../utils/cabinetDesigner';
 import type {
   FloorplanProject,
   Point2D,
@@ -1230,37 +1234,63 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                         />
                       </>
                     )}
-                    {cabSpec.hasSink && (
-                      <>
-                        <rect
-                          x={-sinkW * 0.5}
-                          y={-sinkD * 0.45}
-                          width={sinkW}
-                          height={sinkD}
-                          rx={3 * s}
-                          fill="#e2e8f0"
-                          stroke="#475569"
-                          strokeWidth={1.2 * s}
-                        />
-                        <circle
-                          cx={0}
-                          cy={0}
-                          r={Math.min(3.2, sinkW * 0.08)}
-                          fill="#94a3b8"
-                          stroke="#334155"
-                          strokeWidth={0.8 * s}
-                        />
-                        <line
-                          x1={0}
-                          y1={-halfD + 3}
-                          x2={0}
-                          y2={-sinkD * 0.14}
-                          stroke="#1e293b"
-                          strokeWidth={2 * s}
-                          strokeLinecap="round"
-                        />
-                      </>
-                    )}
+                    {cabSpec.kitchenModules && cabSpec.kitchenModules.length > 1 &&
+                      Array.from({ length: cabSpec.kitchenModules.length - 1 }, (_, idx) => {
+                        const divX =
+                          -halfW + (pl.clampedWidthCm / cabSpec.kitchenModules!.length) * (idx + 1);
+                        return (
+                          <line
+                            key={idx}
+                            x1={divX}
+                            y1={-halfD}
+                            x2={divX}
+                            y2={halfD}
+                            stroke={strokeCol}
+                            strokeOpacity="0.4"
+                            strokeWidth={1 * s}
+                          />
+                        );
+                      })}
+                    {cabSpec.hasSink && (() => {
+                      const sPos = resolveSinkPositionForSpec(cabSpec);
+                      const sCx =
+                        sPos === 'left'
+                          ? -pl.clampedWidthCm * 0.25
+                          : sPos === 'right'
+                            ? pl.clampedWidthCm * 0.25
+                            : 0;
+                      return (
+                        <>
+                          <rect
+                            x={sCx - sinkW * 0.5}
+                            y={-sinkD * 0.45}
+                            width={sinkW}
+                            height={sinkD}
+                            rx={3 * s}
+                            fill="#e2e8f0"
+                            stroke="#475569"
+                            strokeWidth={1.2 * s}
+                          />
+                          <circle
+                            cx={sCx}
+                            cy={0}
+                            r={Math.min(3.2, sinkW * 0.08)}
+                            fill="#94a3b8"
+                            stroke="#334155"
+                            strokeWidth={0.8 * s}
+                          />
+                          <line
+                            x1={sCx}
+                            y1={-halfD + 3}
+                            x2={sCx}
+                            y2={-sinkD * 0.14}
+                            stroke="#1e293b"
+                            strokeWidth={2 * s}
+                            strokeLinecap="round"
+                          />
+                        </>
+                      );
+                    })()}
                     {/* Front face door swing/leaf indicator (+Y local is outward front normal) */}
                     {cabSpec.doorMode === 'double' && (
                       <>
@@ -1338,14 +1368,49 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               const txtCol = customTextColor || '#451a03';
               const cabSpec = resolveCabinetSpecForElement(element);
               const showCooktop = element.cabinetSpec === undefined;
-              const sinkW = Math.min(pl.clampedWidthCm * 0.28, 56);
+              const modular = computeKitchenModularLayout({
+                widthCm: pl.clampedWidthCm,
+                depthCm: element.depthCm,
+                heightCm: element.heightCm,
+                baseKind: 'kitchen_counter',
+                spec: cabSpec,
+                includeCooktopIfKitchenDefault: showCooktop,
+              });
+              const wingLenCm = modular.cornerWingM * 100;
+              const sinkW = Math.min(modular.sinkWidthM * 100, 56);
               const sinkD = element.depthCm * 0.62;
-              const sinkCx = showCooktop
-                ? -halfW + Math.max(sinkW * 0.68, pl.clampedWidthCm * 0.22)
-                : 0;
-              const stoveW = Math.min(pl.clampedWidthCm * 0.3, 64);
-              const stoveD = element.depthCm * 0.68;
-              const stoveCx = halfW - Math.max(stoveW * 0.68, pl.clampedWidthCm * 0.22);
+              const sinkCx = modular.sinkXM * 100;
+              const hasCounterCooktop =
+                showCooktop ||
+                (pl.clampedWidthCm >= 155 &&
+                  (modular.sinkPosition === 'left' || modular.sinkPosition === 'right'));
+              const stoveW = Math.min(pl.clampedWidthCm * 0.28, 62);
+              const stoveD = element.depthCm * 0.66;
+              const stoveCx =
+                modular.sinkPosition === 'right'
+                  ? Math.max(
+                      -halfW + stoveW * 0.65,
+                      modular.kitchenShape === 'l-left' ? -halfW + element.depthCm + 38 : -pl.clampedWidthCm * 0.28
+                    )
+                  : Math.min(
+                      halfW - stoveW * 0.65,
+                      modular.kitchenShape === 'l-right' ? halfW - element.depthCm - 38 : pl.clampedWidthCm * 0.28
+                    );
+
+              const lPath =
+                modular.kitchenShape === 'l-left'
+                  ? `M ${-halfW} ${-halfD} L ${halfW} ${-halfD} L ${halfW} ${halfD} L ${-halfW + element.depthCm} ${halfD} L ${-halfW + element.depthCm} ${halfD + wingLenCm} L ${-halfW} ${halfD + wingLenCm} Z`
+                  : modular.kitchenShape === 'l-right'
+                    ? `M ${-halfW} ${-halfD} L ${halfW} ${-halfD} L ${halfW} ${halfD + wingLenCm} L ${halfW - element.depthCm} ${halfD + wingLenCm} L ${halfW - element.depthCm} ${halfD} L ${-halfW} ${halfD} Z`
+                    : null;
+
+              const upperDepthCm = modular.upper.depthM * 100;
+              const upperLPath =
+                modular.upper.enabled && modular.kitchenShape === 'l-left'
+                  ? `M ${-halfW} ${-halfD} L ${halfW} ${-halfD} L ${halfW} ${-halfD + upperDepthCm} L ${-halfW + upperDepthCm} ${-halfD + upperDepthCm} L ${-halfW + upperDepthCm} ${halfD + wingLenCm} L ${-halfW} ${halfD + wingLenCm} Z`
+                  : modular.upper.enabled && modular.kitchenShape === 'l-right'
+                    ? `M ${-halfW} ${-halfD} L ${halfW} ${-halfD} L ${halfW} ${halfD + wingLenCm} L ${halfW - upperDepthCm} ${halfD + wingLenCm} L ${halfW - upperDepthCm} ${-halfD + upperDepthCm} L ${-halfW} ${-halfD + upperDepthCm} Z`
+                    : null;
 
               return (
                 <g
@@ -1364,17 +1429,27 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                   <g
                     transform={`matrix(${tangent.x} ${tangent.y} ${normalDir.x} ${normalDir.y} ${boxCenter.x} ${boxCenter.y})`}
                   >
-                    {/* Countertop body */}
-                    <rect
-                      x={-halfW}
-                      y={-halfD}
-                      width={pl.clampedWidthCm}
-                      height={element.depthCm}
-                      rx={2.5 * s}
-                      fill={fillCol}
-                      stroke={strokeCol}
-                      strokeWidth={(isSelected ? 2.5 : 1.8) * s}
-                    />
+                    {/* Countertop body (straight or L-corner polygon) */}
+                    {lPath ? (
+                      <path
+                        d={lPath}
+                        fill={fillCol}
+                        stroke={strokeCol}
+                        strokeWidth={(isSelected ? 2.5 : 1.8) * s}
+                        strokeLinejoin="round"
+                      />
+                    ) : (
+                      <rect
+                        x={-halfW}
+                        y={-halfD}
+                        width={pl.clampedWidthCm}
+                        height={element.depthCm}
+                        rx={2.5 * s}
+                        fill={fillCol}
+                        stroke={strokeCol}
+                        strokeWidth={(isSelected ? 2.5 : 1.8) * s}
+                      />
+                    )}
                     {/* Back wall lip */}
                     <line
                       x1={-halfW}
@@ -1385,8 +1460,25 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                       strokeOpacity="0.4"
                       strokeWidth={1.2 * s}
                     />
+                    {/* Modular bay front divider ticks */}
+                    {modular.bays.length > 1 &&
+                      Array.from({ length: modular.bays.length - 1 }, (_, idx) => {
+                        const divX = -halfW + (pl.clampedWidthCm / modular.bays.length) * (idx + 1);
+                        return (
+                          <line
+                            key={idx}
+                            x1={divX}
+                            y1={halfD - 7 * s}
+                            x2={divX}
+                            y2={halfD}
+                            stroke={strokeCol}
+                            strokeOpacity="0.55"
+                            strokeWidth={1.1 * s}
+                          />
+                        );
+                      })}
                     {/* Stainless sink basin */}
-                    {cabSpec.hasSink && (
+                    {cabSpec.hasSink && modular.sinkPosition !== 'none' && (
                       <>
                         <rect
                           x={sinkCx - sinkW * 0.5}
@@ -1417,8 +1509,8 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                         />
                       </>
                     )}
-                    {/* Ceramic induction cooktop (legacy default kitchen counter) */}
-                    {showCooktop && (
+                    {/* Ceramic induction cooktop */}
+                    {hasCounterCooktop && (
                       <>
                         <rect
                           x={stoveCx - stoveW * 0.5}
@@ -1448,7 +1540,31 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                         />
                       </>
                     )}
-                    {cabSpec.doorMode === 'double' && (
+                    {/* Overhead Upper Wall Cabinet CAD Dashed Footprint */}
+                    {modular.upper.enabled &&
+                      (upperLPath ? (
+                        <path
+                          d={upperLPath}
+                          fill="#ffedd5"
+                          fillOpacity="0.22"
+                          stroke="#c2410c"
+                          strokeWidth={1.2 * s}
+                          strokeDasharray={`${5 * s} ${3 * s}`}
+                        />
+                      ) : (
+                        <rect
+                          x={-halfW}
+                          y={-halfD}
+                          width={pl.clampedWidthCm}
+                          height={upperDepthCm}
+                          fill="#ffedd5"
+                          fillOpacity="0.22"
+                          stroke="#c2410c"
+                          strokeWidth={1.2 * s}
+                          strokeDasharray={`${5 * s} ${3 * s}`}
+                        />
+                      ))}
+                    {cabSpec.doorMode === 'double' && modular.bays.length <= 1 && (
                       <line
                         x1={0}
                         y1={halfD - 4 * s}
@@ -1461,7 +1577,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                   </g>
                   <text
                     x={boxCenter.x}
-                    y={boxCenter.y + normalDir.y * (halfD + 10 * s) + tangent.x * 0}
+                    y={boxCenter.y + normalDir.y * (halfD + 10 * s) + normalDir.x * 0}
                     textAnchor="middle"
                     dominantBaseline="central"
                     fill={txtCol}

@@ -28,8 +28,10 @@ import {
 } from '../utils/floorplanGeometry';
 import { buildElevationSvgString } from '../utils/drawingSvgExport';
 import {
+  computeKitchenModularLayout,
   isCabinetElementKind,
   resolveCabinetSpecForElement,
+  resolveSinkPositionForSpec,
 } from '../utils/cabinetDesigner';
 
 interface ElevationCanvasProps {
@@ -453,6 +455,15 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                         widthCm: fw,
                         cabinetSpec: f.cabinetSpec,
                       });
+                      const modular = computeKitchenModularLayout({
+                        widthCm: fw,
+                        depthCm: f.depthCm,
+                        heightCm: f.heightCm,
+                        baseKind: f.kind,
+                        spec: cabSpec,
+                        includeCooktopIfKitchenDefault:
+                          f.kind === 'kitchen_counter' && !f.cabinetSpec,
+                      });
                       const hasUpper =
                         cabSpec.doorMode !== 'none' ||
                         cabSpec.shelfCount > 0 ||
@@ -464,87 +475,163 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                       const drawerZoneH = f.heightCm * drawerRatio;
                       const upperH = Math.max(0, f.heightCm - drawerZoneH);
                       const yDrawerTop = yTop + upperH;
-                      const sinkOffsetX =
+                      const sinkPos = resolveSinkPositionForSpec(
+                        cabSpec,
                         f.kind === 'kitchen_counter' && !f.cabinetSpec
+                      );
+                      const sinkOffsetX =
+                        sinkPos === 'left'
                           ? f.sStartCm + fw * 0.25
-                          : midX;
+                          : sinkPos === 'right'
+                            ? f.sEndCm - fw * 0.25
+                            : midX;
+                      const hasModularBays = Boolean(
+                        cabSpec.kitchenModules && cabSpec.kitchenModules.length > 0
+                      );
                       return (
                         <>
-                          {cabSpec.drawerCount > 0 && (
-                            <>
-                              <line
-                                x1={f.sStartCm}
-                                y1={yDrawerTop}
-                                x2={f.sEndCm}
-                                y2={yDrawerTop}
-                                stroke={strokeHex}
-                                strokeOpacity="0.6"
-                                strokeWidth={1.2 * s}
-                              />
-                              {Array.from({ length: cabSpec.drawerCount }, (_, dIdx) => {
-                                const perH = drawerZoneH / cabSpec.drawerCount;
-                                const lineY = yDrawerTop + perH * dIdx;
-                                const pullY = lineY + perH * 0.5;
+                          {hasModularBays
+                            ? modular.bays.map((bay, bIdx) => {
+                                const bxStart = f.sStartCm + (fw / modular.bays.length) * bIdx;
+                                const bxW = fw / modular.bays.length;
+                                const bxMid = bxStart + bxW * 0.5;
                                 return (
-                                  <React.Fragment key={dIdx}>
-                                    {dIdx > 0 && (
+                                  <React.Fragment key={bIdx}>
+                                    {bIdx > 0 && (
                                       <line
-                                        x1={f.sStartCm}
-                                        y1={lineY}
-                                        x2={f.sEndCm}
-                                        y2={lineY}
+                                        x1={bxStart}
+                                        y1={yTop + 4 * s}
+                                        x2={bxStart}
+                                        y2={yTop + f.heightCm}
+                                        stroke={strokeHex}
+                                        strokeOpacity="0.55"
+                                        strokeWidth={1.1 * s}
+                                      />
+                                    )}
+                                    {bay.moduleKind === 'drawers' &&
+                                      Array.from({ length: 3 }, (_, dIdx) => {
+                                        const perH = (f.heightCm - 8) / 3;
+                                        const ly = yTop + 6 + perH * dIdx;
+                                        return (
+                                          <React.Fragment key={dIdx}>
+                                            {dIdx > 0 && (
+                                              <line
+                                                x1={bxStart}
+                                                y1={ly}
+                                                x2={bxStart + bxW}
+                                                y2={ly}
+                                                stroke={strokeHex}
+                                                strokeOpacity="0.45"
+                                                strokeWidth={1 * s}
+                                              />
+                                            )}
+                                            <line
+                                              x1={bxMid - Math.min(8, bxW * 0.2)}
+                                              y1={ly + perH * 0.5}
+                                              x2={bxMid + Math.min(8, bxW * 0.2)}
+                                              y2={ly + perH * 0.5}
+                                              stroke={strokeHex}
+                                              strokeOpacity="0.65"
+                                              strokeWidth={1.4 * s}
+                                              strokeLinecap="round"
+                                            />
+                                          </React.Fragment>
+                                        );
+                                      })}
+                                    {(bay.moduleKind === 'double-door' ||
+                                      bay.moduleKind === 'corner') && (
+                                      <line
+                                        x1={bxMid}
+                                        y1={yTop + 6}
+                                        x2={bxMid}
+                                        y2={yTop + f.heightCm - 5}
                                         stroke={strokeHex}
                                         strokeOpacity="0.45"
                                         strokeWidth={1 * s}
                                       />
                                     )}
-                                    <line
-                                      x1={midX - Math.min(10, fw * 0.14)}
-                                      y1={pullY}
-                                      x2={midX + Math.min(10, fw * 0.14)}
-                                      y2={pullY}
-                                      stroke={strokeHex}
-                                      strokeOpacity="0.65"
-                                      strokeWidth={1.6 * s}
-                                      strokeLinecap="round"
-                                    />
                                   </React.Fragment>
                                 );
-                              })}
-                            </>
-                          )}
-                          {upperH > 12 && cabSpec.doorMode === 'double' && (
-                            <line
-                              x1={midX}
-                              y1={yTop + 4 * s}
-                              x2={midX}
-                              y2={yTop + upperH - 3 * s}
-                              stroke={strokeHex}
-                              strokeOpacity="0.5"
-                              strokeWidth={1.1 * s}
-                            />
-                          )}
-                          {upperH > 12 &&
-                            (cabSpec.doorMode === 'single-left' ||
-                              cabSpec.doorMode === 'single-right') && (
-                              <line
-                                x1={
-                                  cabSpec.doorMode === 'single-left'
-                                    ? f.sEndCm - Math.min(7, fw * 0.12)
-                                    : f.sStartCm + Math.min(7, fw * 0.12)
-                                }
-                                y1={yTop + upperH * 0.42}
-                                x2={
-                                  cabSpec.doorMode === 'single-left'
-                                    ? f.sEndCm - Math.min(7, fw * 0.12)
-                                    : f.sStartCm + Math.min(7, fw * 0.12)
-                                }
-                                y2={yTop + upperH * 0.62}
-                                stroke={strokeHex}
-                                strokeOpacity="0.7"
-                                strokeWidth={1.8 * s}
-                                strokeLinecap="round"
-                              />
+                              })
+                            : (
+                              <>
+                                {cabSpec.drawerCount > 0 && (
+                                  <>
+                                    <line
+                                      x1={f.sStartCm}
+                                      y1={yDrawerTop}
+                                      x2={f.sEndCm}
+                                      y2={yDrawerTop}
+                                      stroke={strokeHex}
+                                      strokeOpacity="0.6"
+                                      strokeWidth={1.2 * s}
+                                    />
+                                    {Array.from({ length: cabSpec.drawerCount }, (_, dIdx) => {
+                                      const perH = drawerZoneH / cabSpec.drawerCount;
+                                      const lineY = yDrawerTop + perH * dIdx;
+                                      const pullY = lineY + perH * 0.5;
+                                      return (
+                                        <React.Fragment key={dIdx}>
+                                          {dIdx > 0 && (
+                                            <line
+                                              x1={f.sStartCm}
+                                              y1={lineY}
+                                              x2={f.sEndCm}
+                                              y2={lineY}
+                                              stroke={strokeHex}
+                                              strokeOpacity="0.45"
+                                              strokeWidth={1 * s}
+                                            />
+                                          )}
+                                          <line
+                                            x1={midX - Math.min(10, fw * 0.14)}
+                                            y1={pullY}
+                                            x2={midX + Math.min(10, fw * 0.14)}
+                                            y2={pullY}
+                                            stroke={strokeHex}
+                                            strokeOpacity="0.65"
+                                            strokeWidth={1.6 * s}
+                                            strokeLinecap="round"
+                                          />
+                                        </React.Fragment>
+                                      );
+                                    })}
+                                  </>
+                                )}
+                                {upperH > 12 && cabSpec.doorMode === 'double' && (
+                                  <line
+                                    x1={midX}
+                                    y1={yTop + 4 * s}
+                                    x2={midX}
+                                    y2={yTop + upperH - 3 * s}
+                                    stroke={strokeHex}
+                                    strokeOpacity="0.5"
+                                    strokeWidth={1.1 * s}
+                                  />
+                                )}
+                                {upperH > 12 &&
+                                  (cabSpec.doorMode === 'single-left' ||
+                                    cabSpec.doorMode === 'single-right') && (
+                                    <line
+                                      x1={
+                                        cabSpec.doorMode === 'single-left'
+                                          ? f.sEndCm - Math.min(7, fw * 0.12)
+                                          : f.sStartCm + Math.min(7, fw * 0.12)
+                                      }
+                                      y1={yTop + upperH * 0.42}
+                                      x2={
+                                        cabSpec.doorMode === 'single-left'
+                                          ? f.sEndCm - Math.min(7, fw * 0.12)
+                                          : f.sStartCm + Math.min(7, fw * 0.12)
+                                      }
+                                      y2={yTop + upperH * 0.62}
+                                      stroke={strokeHex}
+                                      strokeOpacity="0.7"
+                                      strokeWidth={1.8 * s}
+                                      strokeLinecap="round"
+                                    />
+                                  )}
+                              </>
                             )}
                           {cabSpec.hasSink && (
                             <>
@@ -565,6 +652,38 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                               />
                             </>
                           )}
+                          {modular.upper.enabled && (() => {
+                            const upperHCm = modular.upper.heightM * 100;
+                            const upperElevCm = modular.upper.elevationM * 100;
+                            const uyTop = -(upperElevCm + upperHCm);
+                            return (
+                              <g>
+                                <rect
+                                  x={f.sStartCm}
+                                  y={uyTop}
+                                  width={fw}
+                                  height={upperHCm}
+                                  fill="#ffedd5"
+                                  fillOpacity="0.72"
+                                  stroke="#c2410c"
+                                  strokeWidth={1.3 * s}
+                                  strokeDasharray={`${5 * s} ${3 * s}`}
+                                />
+                                {Array.from({ length: Math.max(0, modular.upper.bayCount - 1) }, (_, uIdx) => (
+                                  <line
+                                    key={uIdx}
+                                    x1={f.sStartCm + (fw / modular.upper.bayCount) * (uIdx + 1)}
+                                    y1={uyTop}
+                                    x2={f.sStartCm + (fw / modular.upper.bayCount) * (uIdx + 1)}
+                                    y2={uyTop + upperHCm}
+                                    stroke="#c2410c"
+                                    strokeOpacity="0.55"
+                                    strokeWidth={1 * s}
+                                  />
+                                ))}
+                              </g>
+                            );
+                          })()}
                         </>
                       );
                     })()}

@@ -342,7 +342,7 @@
         },
         "cabinetSpec": {
           "type": "object",
-          "description": "Cabinet interior and door/drawer hardware specification (drawerCount 0..6, doorMode, shelfCount 0..8, hasHangingRod, hasSink)"
+          "description": "Cabinet interior and door/drawer hardware specification (drawerCount 0..6, doorMode, shelfCount 0..8, hasHangingRod, hasSink, plus optional kitchen counter fields: sinkPosition, kitchenShape, cornerWingCm, kitchenModules, hasUpperCabinets, upperDoorMode, upperHeightCm, upperDepthCm, upperElevationCm)"
         },
         "createdAt": {
           "type": "string",

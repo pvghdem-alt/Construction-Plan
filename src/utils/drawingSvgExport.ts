@@ -21,8 +21,10 @@ import {
   sanitizeHexColor,
 } from './floorplanGeometry';
 import {
+  computeKitchenModularLayout,
   isCabinetElementKind,
   resolveCabinetSpecForElement,
+  resolveSinkPositionForSpec,
 } from './cabinetDesigner';
 
 function escXml(str: string): string {
@@ -226,14 +228,38 @@ export function buildFloorplan2DSvgString(
       }
       if (isCabinetElementKind(element.kind)) {
         const cabSpec = resolveCabinetSpecForElement(element);
-        if (cabSpec.hasSink) {
-          const sinkW = Math.min(pl.clampedWidthCm * 0.45, 52);
+        const sPos = resolveSinkPositionForSpec(cabSpec, element.kind === 'kitchen_counter' && !element.cabinetSpec);
+        if (cabSpec.hasSink && sPos !== 'none') {
+          const sinkW = Math.min(pl.clampedWidthCm * 0.35, 52);
           const sinkD = Math.min(element.depthCm * 0.56, 34);
+          const shiftX =
+            sPos === 'left'
+              ? -pl.clampedWidthCm * 0.25
+              : sPos === 'right'
+                ? pl.clampedWidthCm * 0.25
+                : 0;
           parts.push(
-            `<polygon points="${rectPts(boxCenter.x, boxCenter.y, sinkW * 0.5, sinkD * 0.5)}" fill="#e2e8f0" stroke="#475569" stroke-width="${1.1 * s}" />`
+            `<polygon points="${rectPts(
+              boxCenter.x + tangent.x * shiftX,
+              boxCenter.y + tangent.y * shiftX,
+              sinkW * 0.5,
+              sinkD * 0.5
+            )}" fill="#e2e8f0" stroke="#475569" stroke-width="${1.1 * s}" />`
           );
         }
-        if (cabSpec.doorMode === 'double') {
+        if (cabSpec.hasUpperCabinets) {
+          const uDepthHalf = Math.min(element.depthCm, cabSpec.upperDepthCm ?? 35) * 0.5;
+          const uCenterOffset = -(halfD - uDepthHalf);
+          parts.push(
+            `<polygon points="${rectPts(
+              boxCenter.x + facingNormal.x * uCenterOffset,
+              boxCenter.y + facingNormal.y * uCenterOffset,
+              halfW,
+              uDepthHalf
+            )}" fill="#ffedd5" fill-opacity="0.22" stroke="#c2410c" stroke-width="${1.2 * s}" stroke-dasharray="${5 * s} ${3 * s}" />`
+          );
+        }
+        if (cabSpec.doorMode === 'double' && !cabSpec.kitchenModules?.length) {
           parts.push(
             `<line x1="${boxCenter.x + facingNormal.x * (halfD - 4 * s)}" y1="${boxCenter.y + facingNormal.y * (halfD - 4 * s)}" x2="${boxCenter.x + facingNormal.x * (halfD + 3 * s)}" y2="${boxCenter.y + facingNormal.y * (halfD + 3 * s)}" stroke="${strokeHex}" stroke-width="${1.3 * s}" />`
           );
@@ -570,9 +596,33 @@ export function buildElevationSvgString(
           );
         }
         if (cabSpec.hasSink) {
-          const sx = f.kind === 'kitchen_counter' && !f.cabinetSpec ? f.sStartCm + fw * 0.25 : midX;
+          const sPos = resolveSinkPositionForSpec(
+            cabSpec,
+            f.kind === 'kitchen_counter' && !f.cabinetSpec
+          );
+          const sx =
+            sPos === 'left'
+              ? f.sStartCm + fw * 0.25
+              : sPos === 'right'
+                ? f.sEndCm - fw * 0.25
+                : midX;
           parts.push(
             `<path d="M ${sx} ${yTop} L ${sx} ${yTop - 16 * s} Q ${sx} ${yTop - 22 * s} ${sx + 8 * s} ${yTop - 18 * s}" fill="none" stroke="#475569" stroke-width="${1.6 * s}" stroke-linecap="round" />`
+          );
+        }
+        const modularElev = computeKitchenModularLayout({
+          widthCm: fw,
+          depthCm: f.depthCm,
+          heightCm: f.heightCm,
+          baseKind: f.kind,
+          spec: cabSpec,
+        });
+        if (modularElev.upper.enabled) {
+          const uH = modularElev.upper.heightM * 100;
+          const uElev = modularElev.upper.elevationM * 100;
+          const uyTop = -(uElev + uH);
+          parts.push(
+            `<rect x="${f.sStartCm}" y="${uyTop}" width="${fw}" height="${uH}" fill="#ffedd5" fill-opacity="0.72" stroke="#c2410c" stroke-width="${1.3 * s}" stroke-dasharray="${5 * s} ${3 * s}" />`
           );
         }
       }

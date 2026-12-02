@@ -227,15 +227,55 @@ service cloud.firestore {
         (!docData.keys().hasAny(['accessLevel']) || docData.accessLevel == 'editor');
     }
 
+    function isValidKitchenModule(val) {
+      return val is string && val in ['drawers', 'double-door', 'single-left', 'single-right', 'corner', 'open'];
+    }
+
+    function isValidKitchenModules(mods) {
+      return mods is list &&
+        mods.size() >= 1 &&
+        mods.size() <= 6 &&
+        isValidKitchenModule(mods[0]) &&
+        (mods.size() < 2 || isValidKitchenModule(mods[1])) &&
+        (mods.size() < 3 || isValidKitchenModule(mods[2])) &&
+        (mods.size() < 4 || isValidKitchenModule(mods[3])) &&
+        (mods.size() < 5 || isValidKitchenModule(mods[4])) &&
+        (mods.size() < 6 || isValidKitchenModule(mods[5]));
+    }
+
     function isValidCabinetSpec(spec) {
       return spec is map &&
         spec.keys().hasAll(['drawerCount', 'doorMode', 'shelfCount', 'hasHangingRod', 'hasSink']) &&
-        spec.keys().hasOnly(['drawerCount', 'doorMode', 'shelfCount', 'hasHangingRod', 'hasSink']) &&
+        spec.keys().hasOnly([
+          'drawerCount',
+          'doorMode',
+          'shelfCount',
+          'hasHangingRod',
+          'hasSink',
+          'sinkPosition',
+          'kitchenShape',
+          'cornerWingCm',
+          'kitchenModules',
+          'hasUpperCabinets',
+          'upperDoorMode',
+          'upperHeightCm',
+          'upperDepthCm',
+          'upperElevationCm'
+        ]) &&
         spec.drawerCount is int && spec.drawerCount >= 0 && spec.drawerCount <= 6 &&
         spec.doorMode is string && spec.doorMode.size() <= 20 && spec.doorMode in ['none', 'single-left', 'single-right', 'double'] &&
         spec.shelfCount is int && spec.shelfCount >= 0 && spec.shelfCount <= 8 &&
         spec.hasHangingRod is bool &&
-        spec.hasSink is bool;
+        spec.hasSink is bool &&
+        (!spec.keys().hasAny(['sinkPosition']) || (spec.sinkPosition is string && spec.sinkPosition in ['none', 'left', 'center', 'right'])) &&
+        (!spec.keys().hasAny(['kitchenShape']) || (spec.kitchenShape is string && spec.kitchenShape in ['straight', 'l-left', 'l-right'])) &&
+        (!spec.keys().hasAny(['cornerWingCm']) || (spec.cornerWingCm is number && spec.cornerWingCm >= 60 && spec.cornerWingCm <= 320)) &&
+        (!spec.keys().hasAny(['kitchenModules']) || isValidKitchenModules(spec.kitchenModules)) &&
+        (!spec.keys().hasAny(['hasUpperCabinets']) || spec.hasUpperCabinets is bool) &&
+        (!spec.keys().hasAny(['upperDoorMode']) || (spec.upperDoorMode is string && spec.upperDoorMode in ['none', 'single-left', 'single-right', 'double'])) &&
+        (!spec.keys().hasAny(['upperHeightCm']) || (spec.upperHeightCm is number && spec.upperHeightCm >= 35 && spec.upperHeightCm <= 120)) &&
+        (!spec.keys().hasAny(['upperDepthCm']) || (spec.upperDepthCm is number && spec.upperDepthCm >= 20 && spec.upperDepthCm <= 55)) &&
+        (!spec.keys().hasAny(['upperElevationCm']) || (spec.upperElevationCm is number && spec.upperElevationCm >= 115 && spec.upperElevationCm <= 240));
     }
 
     function isValidCustomCabinet(data, userId, cabinetId) {

@@ -4,6 +4,7 @@ import {
   CopyPlus,
   Droplets,
   FolderPlus,
+  LayoutGrid,
   Minus,
   Pencil,
   Plus,
@@ -18,13 +19,23 @@ import type {
   CabinetSpec,
   CustomCabinetTemplate,
   FloorplanElement,
+  KitchenCounterShape,
+  KitchenModuleKind,
+  KitchenSinkPosition,
 } from '../types/floorplan';
 import {
+  ALLOWED_KITCHEN_MODULE_KINDS,
+  ALLOWED_KITCHEN_SHAPES,
+  ALLOWED_KITCHEN_SINK_POSITIONS,
   buildStarterCabinetPresets,
   formatCabinetSpecSummary,
   getDefaultCabinetSpec,
+  KITCHEN_MODULE_LABELS,
+  KITCHEN_SHAPE_LABELS,
+  KITCHEN_SINK_POSITION_LABELS,
   resolveCabinetBaseKind,
   resolveCabinetSpecForElement,
+  resolveSinkPositionForSpec,
   sanitizeCabinetSpec,
   sanitizeCustomCabinetTemplate,
 } from '../utils/cabinetDesigner';
@@ -110,13 +121,14 @@ function buildInitialDraft(
 const BASE_KIND_OPTIONS: ReadonlyArray<{
   value: CabinetBaseKind;
   label: string;
+  defaultW: number;
   defaultD: number;
   defaultH: number;
   defaultElev: number;
 }> = [
-  { value: 'cabinet', label: '系統落地櫃', defaultD: 60, defaultH: 210, defaultElev: 0 },
-  { value: 'wall_cabinet', label: '壁掛吊櫃', defaultD: 35, defaultH: 70, defaultElev: 145 },
-  { value: 'kitchen_counter', label: '廚具流理台', defaultD: 62, defaultH: 85, defaultElev: 0 },
+  { value: 'cabinet', label: '系統落地櫃', defaultW: 100, defaultD: 60, defaultH: 210, defaultElev: 0 },
+  { value: 'wall_cabinet', label: '壁掛吊櫃', defaultW: 120, defaultD: 35, defaultH: 70, defaultElev: 145 },
+  { value: 'kitchen_counter', label: '廚具流理台', defaultW: 210, defaultD: 62, defaultH: 85, defaultElev: 0 },
 ];
 
 const DOOR_MODE_OPTIONS: ReadonlyArray<{ value: CabinetDoorMode; label: string }> = [
@@ -138,6 +150,15 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
   onClearEditingElement,
 }) => {
   const starterPresets = useMemo(() => buildStarterCabinetPresets(), []);
+  const generalPresets = useMemo(
+    () => starterPresets.filter((p) => !p.id.startsWith('preset-kitchen-')),
+    [starterPresets]
+  );
+  const kitchenPresets = useMemo(
+    () => starterPresets.filter((p) => p.id.startsWith('preset-kitchen-')),
+    [starterPresets]
+  );
+
   const initialTemplate = useMemo(
     () =>
       initialTemplateId
@@ -149,12 +170,23 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
   const [draft, setDraft] = useState<CabinetDraftState>(() =>
     buildInitialDraft(editingElement, initialTemplate)
   );
+  const [presetCategory, setPresetCategory] = useState<'kitchen' | 'general'>(() =>
+    draft.baseKind === 'kitchen_counter' || (draft.spec.kitchenModules?.length ?? 0) > 0
+      ? 'kitchen'
+      : 'general'
+  );
   const [isSaving, setIsSaving] = useState(false);
 
   // Sync draft when user clicks "在櫃體設計頁編輯" on a specific floorplan element
   useEffect(() => {
     if (editingElement) {
-      setDraft(buildInitialDraft(editingElement, null));
+      const next = buildInitialDraft(editingElement, null);
+      setDraft(next);
+      setPresetCategory(
+        next.baseKind === 'kitchen_counter' || (next.spec.kitchenModules?.length ?? 0) > 0
+          ? 'kitchen'
+          : 'general'
+      );
     }
   }, [editingElement]);
 
@@ -256,6 +288,7 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
 
   const handleEditSavedTemplate = (tpl: CustomCabinetTemplate) => {
     onClearEditingElement?.();
+    const spec = sanitizeCabinetSpec(tpl.cabinetSpec, tpl.baseKind, tpl.widthCm);
     setDraft({
       editingTemplateId: tpl.id,
       name: tpl.name,
@@ -266,8 +299,13 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
       elevationCm: tpl.elevationCm,
       defaultPlacement: tpl.defaultPlacement,
       color: sanitizeHexColor(tpl.color),
-      spec: sanitizeCabinetSpec(tpl.cabinetSpec, tpl.baseKind, tpl.widthCm),
+      spec,
     });
+    setPresetCategory(
+      tpl.baseKind === 'kitchen_counter' || (spec.kitchenModules?.length ?? 0) > 0
+        ? 'kitchen'
+        : 'general'
+    );
   };
 
   const updateSpec = (patch: Partial<CabinetSpec>) => {
@@ -277,17 +315,76 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
     }));
   };
 
+  const modularBays = draft.spec.kitchenModules ?? [];
+  const isModularMode = modularBays.length > 0;
+  const effectiveShape: KitchenCounterShape = draft.spec.kitchenShape ?? 'straight';
+  const effectiveSinkPos: KitchenSinkPosition = resolveSinkPositionForSpec(draft.spec);
+
+  const handleToggleModularMode = (enable: boolean) => {
+    if (enable) {
+      const defaultModules: KitchenModuleKind[] =
+        draft.baseKind === 'wall_cabinet'
+          ? ['single-left', 'double-door', 'single-right']
+          : ['double-door', 'drawers', 'single-right'];
+      updateSpec({ kitchenModules: defaultModules });
+    } else {
+      updateSpec({ kitchenModules: [] });
+    }
+  };
+
+  const handleSetModuleAt = (idx: number, modKind: KitchenModuleKind) => {
+    const next = [...modularBays];
+    next[idx] = modKind;
+    updateSpec({ kitchenModules: next });
+  };
+
+  const handleAddModuleBay = () => {
+    if (modularBays.length >= 6) return;
+    const nextMod: KitchenModuleKind =
+      modularBays.length % 2 === 0 ? 'double-door' : 'drawers';
+    updateSpec({ kitchenModules: [...modularBays, nextMod] });
+  };
+
+  const handleRemoveModuleBay = (idx: number) => {
+    const next = modularBays.filter((_, i) => i !== idx);
+    updateSpec({ kitchenModules: next });
+  };
+
+  const handleShapeChange = (shape: KitchenCounterShape) => {
+    if (shape === 'straight') {
+      updateSpec({ kitchenShape: 'straight', cornerWingCm: undefined });
+      return;
+    }
+    const baseModules: KitchenModuleKind[] =
+      modularBays.length > 0 ? [...modularBays] : ['double-door', 'drawers', 'double-door'];
+    // Automatically ensure a corner bay on the turning side if none exists yet
+    if (!baseModules.includes('corner')) {
+      if (shape === 'l-left') {
+        baseModules[0] = 'corner';
+      } else {
+        baseModules[baseModules.length - 1] = 'corner';
+      }
+    }
+    updateSpec({
+      kitchenShape: shape,
+      cornerWingCm: draft.spec.cornerWingCm ?? 160,
+      kitchenModules: baseModules,
+    });
+  };
+
+  const visiblePresets = presetCategory === 'kitchen' ? kitchenPresets : generalPresets;
+
   return (
     <div
       data-testid="cabinet-designer-view"
       className="w-full h-full flex flex-col lg:flex-row bg-slate-50 overflow-hidden"
     >
       {/* Left Configurator Form */}
-      <section className="w-full lg:w-[400px] xl:w-[430px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col min-h-0">
+      <section className="w-full lg:w-[410px] xl:w-[440px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col min-h-0">
         <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-sm font-bold text-slate-900">櫃體元件專屬設計</h2>
-            <p className="text-[11px] text-slate-500 mt-0.5">{draftSummary}</p>
+            <p className="text-[11px] text-slate-500 mt-0.5 truncate">{draftSummary}</p>
           </div>
           {editingElement && (
             <button
@@ -302,18 +399,44 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-          {/* Starter Presets */}
+          {/* Starter Presets with General / Kitchen Switcher */}
           <div>
-            <div className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mb-1">
-              快速範本起手式
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                快速範本起手式
+              </span>
+              <div className="inline-flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-md">
+                <button
+                  type="button"
+                  onClick={() => setPresetCategory('general')}
+                  className={`px-2 py-0.5 text-[11px] rounded transition-colors ${
+                    presetCategory === 'general'
+                      ? 'bg-white text-slate-900 font-semibold shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  一般系統櫃
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPresetCategory('kitchen')}
+                  className={`px-2 py-0.5 text-[11px] rounded transition-colors ${
+                    presetCategory === 'kitchen'
+                      ? 'bg-white text-amber-800 font-semibold shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  廚房櫃台組合
+                </button>
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-1.5">
-              {starterPresets.map((preset) => (
+              {visiblePresets.map((preset) => (
                 <button
                   key={preset.id}
                   type="button"
                   onClick={() => handleLoadStarter(preset)}
-                  className="text-left px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 transition-colors"
+                  className="text-left px-2 py-1.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 transition-colors"
                 >
                   <div className="text-xs font-semibold text-slate-800 truncate">{preset.name}</div>
                   <div className="text-[10.5px] text-slate-500 font-mono tabular-nums">
@@ -339,7 +462,7 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
                 maxLength={60}
                 value={draft.name}
                 onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
-                placeholder="例如：主臥雙開衣櫃、衛浴浴櫃"
+                placeholder="例如：L型轉角廚具、主臥雙開衣櫃"
                 className="w-full px-2.5 py-1.5 text-xs font-medium border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
               />
             </div>
@@ -358,17 +481,40 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
                   onChange={(e) => {
                     const nextKind = e.target.value as CabinetBaseKind;
                     const kindInfo = BASE_KIND_OPTIONS.find((k) => k.value === nextKind);
-                    setDraft((prev) => ({
-                      ...prev,
-                      baseKind: nextKind,
-                      depthCm: kindInfo?.defaultD ?? prev.depthCm,
-                      heightCm: kindInfo?.defaultH ?? prev.heightCm,
-                      elevationCm: kindInfo?.defaultElev ?? prev.elevationCm,
-                      spec:
+                    setPresetCategory(nextKind === 'kitchen_counter' ? 'kitchen' : 'general');
+                    setDraft((prev) => {
+                      const nextW =
+                        nextKind === 'kitchen_counter' && prev.widthCm < 140
+                          ? kindInfo?.defaultW ?? 210
+                          : prev.widthCm;
+                      const nextSpec =
                         nextKind === 'kitchen_counter'
-                          ? { ...prev.spec, hasSink: true }
-                          : prev.spec,
-                    }));
+                          ? sanitizeCabinetSpec(
+                              {
+                                ...prev.spec,
+                                hasSink: prev.spec.sinkPosition !== 'none',
+                                sinkPosition:
+                                  prev.spec.sinkPosition ?? (prev.spec.hasSink ? 'left' : 'left'),
+                                kitchenShape: prev.spec.kitchenShape ?? 'straight',
+                                kitchenModules:
+                                  prev.spec.kitchenModules && prev.spec.kitchenModules.length > 0
+                                    ? prev.spec.kitchenModules
+                                    : ['double-door', 'drawers', 'single-right'],
+                              },
+                              nextKind,
+                              nextW
+                            )
+                          : sanitizeCabinetSpec(prev.spec, nextKind, nextW);
+                      return {
+                        ...prev,
+                        baseKind: nextKind,
+                        widthCm: nextW,
+                        depthCm: kindInfo?.defaultD ?? prev.depthCm,
+                        heightCm: kindInfo?.defaultH ?? prev.heightCm,
+                        elevationCm: kindInfo?.defaultElev ?? prev.elevationCm,
+                        spec: nextSpec,
+                      };
+                    });
                   }}
                   className="w-full px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-md"
                 >
@@ -419,7 +565,7 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
                 htmlFor="cabinet-width"
                 className="block text-[11px] text-slate-500 mb-0.5"
               >
-                寬 (cm)
+                主長/寬 (cm)
               </label>
               <input
                 id="cabinet-width"
@@ -504,135 +650,430 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
             </div>
           </div>
 
-          {/* Door Mode (Left / Right / Double / None) */}
-          <div className="pt-2 border-t border-slate-100">
-            <div className="text-[11px] font-semibold text-slate-600 mb-1.5">
-              門扇開向與型式
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {DOOR_MODE_OPTIONS.map((opt) => {
-                const active = draft.spec.doorMode === opt.value;
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => updateSpec({ doorMode: opt.value })}
-                    className={`px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors ${
-                      active
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
+          {/* Kitchen Shape & L-Corner Wing (for kitchen_counter or wall_cabinet) */}
+          {(draft.baseKind === 'kitchen_counter' || draft.baseKind === 'wall_cabinet') && (
+            <div className="pt-2 border-t border-slate-100 space-y-2">
+              <div className="text-[11px] font-semibold text-slate-600">
+                櫃台型態（一字型 / 轉角 L 型）
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {ALLOWED_KITCHEN_SHAPES.map((shape) => {
+                  const active = effectiveShape === shape;
+                  return (
+                    <button
+                      key={shape}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => handleShapeChange(shape)}
+                      className={`px-2 py-1.5 rounded-md text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-amber-700 text-white border-amber-700'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {KITCHEN_SHAPE_LABELS[shape]}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {effectiveShape !== 'straight' && (
+                <div className="flex items-center justify-between gap-2 bg-amber-50/70 border border-amber-200 rounded-md px-2.5 py-1.5">
+                  <label
+                    htmlFor="cabinet-corner-wing"
+                    className="text-[11px] font-medium text-amber-900"
                   >
-                    {opt.label}
+                    L 型轉角延伸翼長 (cm)
+                  </label>
+                  <input
+                    id="cabinet-corner-wing"
+                    type="number"
+                    min={60}
+                    max={320}
+                    step={5}
+                    value={draft.spec.cornerWingCm ?? 160}
+                    onChange={(e) =>
+                      updateSpec({
+                        cornerWingCm: Math.max(60, Math.min(320, Number(e.target.value) || 160)),
+                      })
+                    }
+                    className="w-24 px-2 py-1 text-xs font-mono tabular-nums border border-amber-300 bg-white rounded"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Modular Multi-Bay Combination Builder (Drawers / Double / Single-L / Single-R / Corner / Open) */}
+          <div className="pt-2 border-t border-slate-100 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                <LayoutGrid className="w-3.5 h-3.5 text-amber-600" />
+                <span>多櫃體組合配置</span>
+              </span>
+              <button
+                type="button"
+                data-testid="toggle-modular-mode-btn"
+                onClick={() => handleToggleModularMode(!isModularMode)}
+                className={`px-2 py-0.5 rounded text-[11px] font-medium border transition-colors ${
+                  isModularMode
+                    ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                    : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                }`}
+              >
+                {isModularMode ? '切換為單一櫃體' : '啟用多櫃組合 (抽屜/雙開/單開/轉角)'}
+              </button>
+            </div>
+
+            {isModularMode && (
+              <div
+                data-testid="kitchen-modules-editor"
+                className="p-2 rounded-lg border border-slate-200 bg-slate-50/80 space-y-1.5"
+              >
+                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <span>由左至右各段櫃體類型 ({modularBays.length}/6)</span>
+                  <button
+                    type="button"
+                    disabled={modularBays.length >= 6}
+                    onClick={handleAddModuleBay}
+                    className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-blue-600 text-white text-[11px] font-semibold hover:bg-blue-700 disabled:opacity-40"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>新增櫃段</span>
                   </button>
-                );
-              })}
-            </div>
+                </div>
+
+                <div className="space-y-1">
+                  {modularBays.map((mod, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-md px-2 py-1"
+                    >
+                      <span className="text-[11px] font-mono font-semibold text-slate-500 w-7 shrink-0">
+                        #{idx + 1}
+                      </span>
+                      <select
+                        aria-label={`第 ${idx + 1} 段櫃體類型`}
+                        value={mod}
+                        onChange={(e) =>
+                          handleSetModuleAt(idx, e.target.value as KitchenModuleKind)
+                        }
+                        className="flex-1 text-xs bg-transparent text-slate-800 font-medium focus:outline-none"
+                      >
+                        {ALLOWED_KITCHEN_MODULE_KINDS.map((kindOption) => (
+                          <option key={kindOption} value={kindOption}>
+                            {KITCHEN_MODULE_LABELS[kindOption]}
+                          </option>
+                        ))}
+                      </select>
+                      {modularBays.length > 1 && (
+                        <button
+                          type="button"
+                          aria-label={`移除第 ${idx + 1} 段櫃體`}
+                          onClick={() => handleRemoveModuleBay(idx)}
+                          className="p-0.5 text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Drawers & Interior Shelves Steppers */}
-          <div className="grid grid-cols-2 gap-2.5 pt-1.5 border-t border-slate-100">
-            <div className="p-2 rounded-lg border border-slate-200 bg-slate-50/70">
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs font-semibold text-slate-800">抽屜數量</span>
-                <span
-                  data-testid="drawer-count-value"
-                  className="text-xs font-mono tabular-nums font-bold text-blue-700"
-                >
-                  {draft.spec.drawerCount} 抽
-                </span>
+          {/* Single-Compartment Controls (when NOT in multi-bay modular mode) */}
+          {!isModularMode && (
+            <>
+              <div className="pt-2 border-t border-slate-100">
+                <div className="text-[11px] font-semibold text-slate-600 mb-1.5">
+                  門扇開向與型式
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {DOOR_MODE_OPTIONS.map((opt) => {
+                    const active = draft.spec.doorMode === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => updateSpec({ doorMode: opt.value })}
+                        className={`px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                          active
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-label="減少抽屜數量"
-                  disabled={draft.spec.drawerCount <= 0}
-                  onClick={() => updateSpec({ drawerCount: draft.spec.drawerCount - 1 })}
-                  className="flex-1 flex items-center justify-center py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="增加抽屜數量"
-                  disabled={draft.spec.drawerCount >= 6}
-                  onClick={() => updateSpec({ drawerCount: draft.spec.drawerCount + 1 })}
-                  className="flex-1 flex items-center justify-center py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
+
+              <div className="grid grid-cols-2 gap-2.5 pt-1.5 border-t border-slate-100">
+                <div className="p-2 rounded-lg border border-slate-200 bg-slate-50/70">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs font-semibold text-slate-800">抽屜數量</span>
+                    <span
+                      data-testid="drawer-count-value"
+                      className="text-xs font-mono tabular-nums font-bold text-blue-700"
+                    >
+                      {draft.spec.drawerCount} 抽
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label="減少抽屜數量"
+                      disabled={draft.spec.drawerCount <= 0}
+                      onClick={() => updateSpec({ drawerCount: draft.spec.drawerCount - 1 })}
+                      className="flex-1 flex items-center justify-center py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="增加抽屜數量"
+                      disabled={draft.spec.drawerCount >= 6}
+                      onClick={() => updateSpec({ drawerCount: draft.spec.drawerCount + 1 })}
+                      className="flex-1 flex items-center justify-center py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="p-2 rounded-lg border border-slate-200 bg-slate-50/70">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <span className="text-xs font-semibold text-slate-800">櫃內隔層板</span>
+                    <span
+                      data-testid="shelf-count-value"
+                      className="text-xs font-mono tabular-nums font-bold text-blue-700"
+                    >
+                      {draft.spec.shelfCount} 層
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label="減少隔層板數量"
+                      disabled={draft.spec.shelfCount <= 0}
+                      onClick={() => updateSpec({ shelfCount: draft.spec.shelfCount - 1 })}
+                      className="flex-1 flex items-center justify-center py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      <Minus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="增加隔層板數量"
+                      disabled={draft.spec.shelfCount >= 8}
+                      onClick={() => updateSpec({ shelfCount: draft.spec.shelfCount + 1 })}
+                      className="flex-1 flex items-center justify-center py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Water Sink Position (水櫃位置) */}
+          {draft.baseKind !== 'wall_cabinet' && (
+            <div className="pt-2 border-t border-slate-100 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                <Droplets className="w-3.5 h-3.5 text-sky-600" />
+                <span>水櫃 / 水槽位置</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {ALLOWED_KITCHEN_SINK_POSITIONS.map((pos) => {
+                  const active = effectiveSinkPos === pos;
+                  return (
+                    <button
+                      key={pos}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        updateSpec({
+                          sinkPosition: pos,
+                          hasSink: pos !== 'none',
+                        })
+                      }
+                      className={`px-1.5 py-1.5 rounded-md text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {KITCHEN_SINK_POSITION_LABELS[pos]}
+                    </button>
+                  );
+                })}
               </div>
             </div>
+          )}
 
-            <div className="p-2 rounded-lg border border-slate-200 bg-slate-50/70">
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs font-semibold text-slate-800">櫃內隔層板</span>
-                <span
-                  data-testid="shelf-count-value"
-                  className="text-xs font-mono tabular-nums font-bold text-blue-700"
+          {/* Integrated Upper Wall Cabinets Combo (吊櫃組合) & Hanging Rod */}
+          <div className="pt-2 border-t border-slate-100 space-y-2">
+            {draft.baseKind !== 'wall_cabinet' && (
+              <div className="space-y-2">
+                <label
+                  className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                    draft.spec.hasUpperCabinets
+                      ? 'bg-orange-50 border-orange-300 text-orange-950'
+                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  }`}
                 >
-                  {draft.spec.shelfCount} 層
-                </span>
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      data-testid="toggle-upper-cabinets-checkbox"
+                      checked={Boolean(draft.spec.hasUpperCabinets)}
+                      onChange={(e) =>
+                        updateSpec({
+                          hasUpperCabinets: e.target.checked,
+                          upperDoorMode: draft.spec.upperDoorMode ?? 'double',
+                          upperHeightCm: draft.spec.upperHeightCm ?? 70,
+                          upperDepthCm: draft.spec.upperDepthCm ?? 35,
+                          upperElevationCm: draft.spec.upperElevationCm ?? 145,
+                        })
+                      }
+                      className="accent-orange-600 rounded"
+                    />
+                    <span>附設上方吊櫃組合</span>
+                  </span>
+                  <span className="text-[10.5px] text-slate-500">同步包含上櫃</span>
+                </label>
+
+                {draft.spec.hasUpperCabinets && (
+                  <div
+                    data-testid="upper-cabinet-combo-panel"
+                    className="p-2.5 rounded-lg border border-orange-200 bg-orange-50/40 space-y-2"
+                  >
+                    <div className="grid grid-cols-4 gap-1">
+                      {DOOR_MODE_OPTIONS.map((opt) => {
+                        const active = (draft.spec.upperDoorMode ?? 'double') === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => updateSpec({ upperDoorMode: opt.value })}
+                            className={`px-1.5 py-1 rounded text-[10.5px] font-medium border transition-colors whitespace-nowrap ${
+                              active
+                                ? 'bg-orange-700 text-white border-orange-700'
+                                : 'bg-white text-slate-700 border-orange-200 hover:bg-orange-50'
+                            }`}
+                          >
+                            {opt.value === 'none'
+                              ? '開放'
+                              : opt.value === 'single-left'
+                                ? '左開'
+                                : opt.value === 'single-right'
+                                  ? '右開'
+                                  : '雙開'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label
+                          htmlFor="upper-cab-elev"
+                          className="block text-[10.5px] text-slate-600 mb-0.5"
+                        >
+                          吊櫃離地 (cm)
+                        </label>
+                        <input
+                          id="upper-cab-elev"
+                          type="number"
+                          min={115}
+                          max={240}
+                          value={draft.spec.upperElevationCm ?? 145}
+                          onChange={(e) =>
+                            updateSpec({
+                              upperElevationCm: Math.max(
+                                115,
+                                Math.min(240, Number(e.target.value) || 145)
+                              ),
+                            })
+                          }
+                          className="w-full px-1.5 py-1 text-xs font-mono tabular-nums border border-orange-200 bg-white rounded"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="upper-cab-height"
+                          className="block text-[10.5px] text-slate-600 mb-0.5"
+                        >
+                          吊櫃高 (cm)
+                        </label>
+                        <input
+                          id="upper-cab-height"
+                          type="number"
+                          min={35}
+                          max={120}
+                          value={draft.spec.upperHeightCm ?? 70}
+                          onChange={(e) =>
+                            updateSpec({
+                              upperHeightCm: Math.max(
+                                35,
+                                Math.min(120, Number(e.target.value) || 70)
+                              ),
+                            })
+                          }
+                          className="w-full px-1.5 py-1 text-xs font-mono tabular-nums border border-orange-200 bg-white rounded"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="upper-cab-depth"
+                          className="block text-[10.5px] text-slate-600 mb-0.5"
+                        >
+                          吊櫃深 (cm)
+                        </label>
+                        <input
+                          id="upper-cab-depth"
+                          type="number"
+                          min={20}
+                          max={55}
+                          value={draft.spec.upperDepthCm ?? 35}
+                          onChange={(e) =>
+                            updateSpec({
+                              upperDepthCm: Math.max(
+                                20,
+                                Math.min(55, Number(e.target.value) || 35)
+                              ),
+                            })
+                          }
+                          className="w-full px-1.5 py-1 text-xs font-mono tabular-nums border border-orange-200 bg-white rounded"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-label="減少隔層板數量"
-                  disabled={draft.spec.shelfCount <= 0}
-                  onClick={() => updateSpec({ shelfCount: draft.spec.shelfCount - 1 })}
-                  className="flex-1 flex items-center justify-center py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="增加隔層板數量"
-                  disabled={draft.spec.shelfCount >= 8}
-                  onClick={() => updateSpec({ shelfCount: draft.spec.shelfCount + 1 })}
-                  className="flex-1 flex items-center justify-center py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          </div>
+            )}
 
-          {/* Hanging Rod & Integrated Sink Toggles */}
-          <div className="grid grid-cols-2 gap-2">
-            <label
-              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
-                draft.spec.hasHangingRod
-                  ? 'bg-indigo-50 border-indigo-300 text-indigo-900'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={draft.spec.hasHangingRod}
-                onChange={(e) => updateSpec({ hasHangingRod: e.target.checked })}
-                className="accent-indigo-600 rounded"
-              />
-              <Shirt className="w-3.5 h-3.5 shrink-0" />
-              <span>掛衣桿</span>
-            </label>
-
-            <label
-              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
-                draft.spec.hasSink
-                  ? 'bg-sky-50 border-sky-300 text-sky-900'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <input
-                type="checkbox"
-                checked={draft.spec.hasSink}
-                onChange={(e) => updateSpec({ hasSink: e.target.checked })}
-                className="accent-sky-600 rounded"
-              />
-              <Droplets className="w-3.5 h-3.5 shrink-0" />
-              <span>附設水槽</span>
-            </label>
+            {draft.baseKind === 'cabinet' && !isModularMode && (
+              <label
+                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                  draft.spec.hasHangingRod
+                    ? 'bg-indigo-50 border-indigo-300 text-indigo-900'
+                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={draft.spec.hasHangingRod}
+                  onChange={(e) => updateSpec({ hasHangingRod: e.target.checked })}
+                  className="accent-indigo-600 rounded"
+                />
+                <Shirt className="w-3.5 h-3.5 shrink-0" />
+                <span>櫃內附設掛衣桿</span>
+              </label>
+            )}
           </div>
 
           {/* Color Palette */}
@@ -760,7 +1201,7 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
                   尚未儲存任何自訂櫃體元件
                 </p>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  在左側設定抽屜數量、左右開門扇、隔層板、掛衣桿或水槽後，點擊「儲存至自訂櫃體庫」即可重複使用。
+                  在左側設定廚房櫃台組合（抽屜/雙開/單開/轉角L型）、吊櫃組合或水槽位置後，點擊「儲存至自訂櫃體庫」即可重複使用。
                 </p>
               </div>
             ) : (

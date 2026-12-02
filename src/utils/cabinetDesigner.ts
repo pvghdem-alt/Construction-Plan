@@ -6,6 +6,9 @@ import type {
   ElementKind,
   FloorplanElement,
   FloorplanProject,
+  KitchenCounterShape,
+  KitchenModuleKind,
+  KitchenSinkPosition,
   SolvedFloorplan,
 } from '../types/floorplan';
 import {
@@ -28,6 +31,50 @@ export const ALLOWED_CABINET_BASE_KINDS: ReadonlyArray<CabinetBaseKind> = [
   'wall_cabinet',
   'kitchen_counter',
 ];
+
+export const ALLOWED_KITCHEN_SHAPES: ReadonlyArray<KitchenCounterShape> = [
+  'straight',
+  'l-left',
+  'l-right',
+];
+
+export const ALLOWED_KITCHEN_SINK_POSITIONS: ReadonlyArray<KitchenSinkPosition> = [
+  'none',
+  'left',
+  'center',
+  'right',
+];
+
+export const ALLOWED_KITCHEN_MODULE_KINDS: ReadonlyArray<KitchenModuleKind> = [
+  'drawers',
+  'double-door',
+  'single-left',
+  'single-right',
+  'corner',
+  'open',
+];
+
+export const KITCHEN_MODULE_LABELS: Record<KitchenModuleKind, string> = {
+  drawers: '抽屜櫃',
+  'double-door': '左右雙開',
+  'single-left': '單開(左)',
+  'single-right': '單開(右)',
+  corner: '轉角L櫃',
+  open: '開放層架',
+};
+
+export const KITCHEN_SINK_POSITION_LABELS: Record<KitchenSinkPosition, string> = {
+  none: '無水槽',
+  left: '左側水櫃',
+  center: '中間水櫃',
+  right: '右側水櫃',
+};
+
+export const KITCHEN_SHAPE_LABELS: Record<KitchenCounterShape, string> = {
+  straight: '一字型',
+  'l-left': '轉角 L 型 (左轉)',
+  'l-right': '轉角 L 型 (右轉)',
+};
 
 export function isCabinetElementKind(kind: ElementKind): kind is CabinetBaseKind {
   return kind === 'cabinet' || kind === 'wall_cabinet' || kind === 'kitchen_counter';
@@ -60,6 +107,12 @@ export function getDefaultCabinetSpec(
       shelfCount: 1,
       hasHangingRod: false,
       hasSink: true,
+      sinkPosition: 'left',
+      kitchenShape: 'straight',
+      kitchenModules:
+        widthCm >= 150
+          ? ['double-door', 'drawers', 'double-door']
+          : ['double-door', 'drawers'],
     };
   }
   return {
@@ -95,14 +148,78 @@ export function sanitizeCabinetSpec(
     ? (obj.doorMode as CabinetDoorMode)
     : base.doorMode;
 
-  return {
+  const hasExplicitSinkPos = ALLOWED_KITCHEN_SINK_POSITIONS.includes(
+    obj.sinkPosition as KitchenSinkPosition
+  );
+  const sinkPosition = hasExplicitSinkPos
+    ? (obj.sinkPosition as KitchenSinkPosition)
+    : undefined;
+
+  const hasSink = sinkPosition
+    ? sinkPosition !== 'none'
+    : typeof obj.hasSink === 'boolean'
+      ? obj.hasSink
+      : base.hasSink;
+
+  const out: CabinetSpec = {
     drawerCount: Math.max(0, Math.min(6, drawerRaw)),
     doorMode,
     shelfCount: Math.max(0, Math.min(8, shelfRaw)),
     hasHangingRod:
       typeof obj.hasHangingRod === 'boolean' ? obj.hasHangingRod : base.hasHangingRod,
-    hasSink: typeof obj.hasSink === 'boolean' ? obj.hasSink : base.hasSink,
+    hasSink,
   };
+
+  if (sinkPosition) {
+    out.sinkPosition = sinkPosition;
+  }
+
+  if (ALLOWED_KITCHEN_SHAPES.includes(obj.kitchenShape as KitchenCounterShape)) {
+    out.kitchenShape = obj.kitchenShape as KitchenCounterShape;
+  }
+
+  if (
+    out.kitchenShape &&
+    out.kitchenShape !== 'straight' &&
+    typeof obj.cornerWingCm === 'number' &&
+    Number.isFinite(obj.cornerWingCm)
+  ) {
+    out.cornerWingCm = Math.max(60, Math.min(320, Math.round(obj.cornerWingCm * 10) / 10));
+  } else if (out.kitchenShape && out.kitchenShape !== 'straight') {
+    out.cornerWingCm = 160;
+  }
+
+  if (Array.isArray(obj.kitchenModules) && obj.kitchenModules.length > 0) {
+    const validModules = obj.kitchenModules
+      .filter((m): m is KitchenModuleKind =>
+        ALLOWED_KITCHEN_MODULE_KINDS.includes(m as KitchenModuleKind)
+      )
+      .slice(0, 6);
+    if (validModules.length > 0) {
+      out.kitchenModules = validModules;
+    }
+  }
+
+  if (obj.hasUpperCabinets === true) {
+    out.hasUpperCabinets = true;
+    out.upperDoorMode = ALLOWED_CABINET_DOOR_MODES.includes(obj.upperDoorMode as CabinetDoorMode)
+      ? (obj.upperDoorMode as CabinetDoorMode)
+      : 'double';
+    out.upperHeightCm =
+      typeof obj.upperHeightCm === 'number' && Number.isFinite(obj.upperHeightCm)
+        ? Math.max(35, Math.min(120, Math.round(obj.upperHeightCm * 10) / 10))
+        : 70;
+    out.upperDepthCm =
+      typeof obj.upperDepthCm === 'number' && Number.isFinite(obj.upperDepthCm)
+        ? Math.max(20, Math.min(55, Math.round(obj.upperDepthCm * 10) / 10))
+        : 35;
+    out.upperElevationCm =
+      typeof obj.upperElevationCm === 'number' && Number.isFinite(obj.upperElevationCm)
+        ? Math.max(115, Math.min(240, Math.round(obj.upperElevationCm * 10) / 10))
+        : 145;
+  }
+
+  return out;
 }
 
 export function resolveCabinetSpecForElement(
@@ -110,6 +227,33 @@ export function resolveCabinetSpecForElement(
 ): CabinetSpec {
   const baseKind = resolveCabinetBaseKind(element.kind);
   return sanitizeCabinetSpec(element.cabinetSpec, baseKind, element.widthCm);
+}
+
+export function resolveSinkPositionForSpec(
+  spec: CabinetSpec,
+  fallbackHasCooktop = false
+): KitchenSinkPosition {
+  if (spec.sinkPosition) {
+    return spec.hasSink ? spec.sinkPosition : 'none';
+  }
+  if (!spec.hasSink) return 'none';
+  return fallbackHasCooktop ? 'left' : 'center';
+}
+
+export function isCabinetSpecInteractable(spec: CabinetSpec): boolean {
+  if (spec.doorMode !== 'none' || spec.drawerCount > 0) {
+    return true;
+  }
+  if (spec.kitchenModules && spec.kitchenModules.some((m) => m !== 'open')) {
+    return true;
+  }
+  if (spec.kitchenShape && spec.kitchenShape !== 'straight') {
+    return true;
+  }
+  if (spec.hasUpperCabinets && (spec.upperDoorMode ?? 'double') !== 'none') {
+    return true;
+  }
+  return false;
 }
 
 export function formatCabinetDoorModeLabel(doorMode: CabinetDoorMode): string {
@@ -126,11 +270,29 @@ export function formatCabinetDoorModeLabel(doorMode: CabinetDoorMode): string {
 }
 
 export function formatCabinetSpecSummary(spec: CabinetSpec): string {
-  const parts: string[] = [formatCabinetDoorModeLabel(spec.doorMode)];
-  if (spec.drawerCount > 0) parts.push(`${spec.drawerCount}抽屜`);
-  if (spec.shelfCount > 0) parts.push(`${spec.shelfCount}隔層`);
-  if (spec.hasHangingRod) parts.push('掛衣桿');
-  if (spec.hasSink) parts.push('含水槽');
+  const parts: string[] = [];
+  if (spec.kitchenShape && spec.kitchenShape !== 'straight') {
+    parts.push(
+      `${KITCHEN_SHAPE_LABELS[spec.kitchenShape]}${
+        spec.cornerWingCm ? `(${Math.round(spec.cornerWingCm)}cm)` : ''
+      }`
+    );
+  }
+  if (spec.kitchenModules && spec.kitchenModules.length > 0) {
+    parts.push(spec.kitchenModules.map((m) => KITCHEN_MODULE_LABELS[m]).join('+'));
+  } else {
+    parts.push(formatCabinetDoorModeLabel(spec.doorMode));
+    if (spec.drawerCount > 0) parts.push(`${spec.drawerCount}抽屜`);
+    if (spec.shelfCount > 0) parts.push(`${spec.shelfCount}隔層`);
+    if (spec.hasHangingRod) parts.push('掛衣桿');
+  }
+  if (spec.hasSink) {
+    const pos = resolveSinkPositionForSpec(spec);
+    parts.push(pos === 'center' ? '含水槽' : KITCHEN_SINK_POSITION_LABELS[pos]);
+  }
+  if (spec.hasUpperCabinets) {
+    parts.push(`含吊櫃組合(${formatCabinetDoorModeLabel(spec.upperDoorMode ?? 'double')})`);
+  }
   return parts.join(' · ');
 }
 
@@ -247,6 +409,34 @@ export interface CabinetCompartmentLayout {
   hangingRodYM: number | null;
 }
 
+export interface KitchenBayLayoutItem {
+  index: number;
+  moduleKind: KitchenModuleKind;
+  centerXM: number;
+  widthM: number;
+  isCornerZone: boolean;
+}
+
+export interface KitchenModularLayout {
+  isModular: boolean;
+  kitchenShape: KitchenCounterShape;
+  cornerWingM: number;
+  sinkPosition: KitchenSinkPosition;
+  sinkXM: number;
+  sinkWidthM: number;
+  bays: KitchenBayLayoutItem[];
+  wingBays: KitchenBayLayoutItem[];
+  upper: {
+    enabled: boolean;
+    doorMode: CabinetDoorMode;
+    heightM: number;
+    depthM: number;
+    elevationM: number;
+    bayCount: number;
+    wingBayCount: number;
+  };
+}
+
 const CM_TO_M = 0.01;
 
 /**
@@ -330,7 +520,6 @@ export function computeCabinetCompartmentLayout(params: {
     if (spec.doorMode === 'single-left' || spec.doorMode === 'single-right') {
       const leafW = Math.max(0.1, wM - doorGap * 2);
       if (spec.doorMode === 'single-left') {
-        // Left-hinged: hinge on -X, panel extends +X, negative rotation swings outward (+Z) to the left
         doors.push({
           partId: 'door-left',
           label: '左開門',
@@ -344,7 +533,6 @@ export function computeCabinetCompartmentLayout(params: {
           openAngleRad: -swingAngleRad,
         });
       } else {
-        // Right-hinged: hinge on +X, panel extends -X, positive rotation swings outward (+Z) to the right
         doors.push({
           partId: 'door-right',
           label: '右開門',
@@ -426,6 +614,136 @@ export function computeCabinetCompartmentLayout(params: {
     doors,
     shelfYMs,
     hangingRodYM,
+  };
+}
+
+/**
+ * Computes multi-bay kitchen counter / wall-cabinet modular subdivision,
+ * L-shaped corner wing bays, sink placement, and optional upper wall cabinets.
+ */
+export function computeKitchenModularLayout(params: {
+  widthCm: number;
+  depthCm: number;
+  heightCm: number;
+  baseKind: CabinetBaseKind;
+  spec: CabinetSpec;
+  includeCooktopIfKitchenDefault?: boolean;
+}): KitchenModularLayout {
+  const wM = Math.max(0.2, params.widthCm * CM_TO_M);
+  const dM = Math.max(0.15, params.depthCm * CM_TO_M);
+  const spec = sanitizeCabinetSpec(params.spec, params.baseKind, params.widthCm);
+  const kitchenShape: KitchenCounterShape = spec.kitchenShape ?? 'straight';
+  const isL = kitchenShape !== 'straight';
+  const cornerWingM = isL
+    ? Math.max(0.6, Math.min(3.2, (spec.cornerWingCm ?? 160) * CM_TO_M))
+    : 0;
+
+  const hasModules = Boolean(spec.kitchenModules && spec.kitchenModules.length > 0);
+  const isModular = hasModules || isL || Boolean(spec.hasUpperCabinets);
+
+  const modules: KitchenModuleKind[] =
+    spec.kitchenModules && spec.kitchenModules.length > 0
+      ? [...spec.kitchenModules]
+      : [
+          spec.drawerCount >= 2
+            ? 'drawers'
+            : spec.doorMode === 'single-left'
+              ? 'single-left'
+              : spec.doorMode === 'single-right'
+                ? 'single-right'
+                : spec.doorMode === 'none'
+                  ? 'open'
+                  : 'double-door',
+        ];
+
+  const count = modules.length;
+  const bayWidthM = wM / count;
+  const bays: KitchenBayLayoutItem[] = modules.map((moduleKind, idx) => {
+    const isCornerZone =
+      moduleKind === 'corner' ||
+      (kitchenShape === 'l-left' && idx === 0) ||
+      (kitchenShape === 'l-right' && idx === count - 1);
+    return {
+      index: idx,
+      moduleKind,
+      centerXM: -wM * 0.5 + bayWidthM * (idx + 0.5),
+      widthM: bayWidthM,
+      isCornerZone,
+    };
+  });
+
+  // L-shaped wing bays (oriented along wing's local X axis)
+  const wingBays: KitchenBayLayoutItem[] = [];
+  if (isL && cornerWingM >= 0.5) {
+    const wingModules: KitchenModuleKind[] =
+      cornerWingM >= 1.75
+        ? ['double-door', 'drawers', 'single-right']
+        : cornerWingM >= 1.15
+          ? ['double-door', 'drawers']
+          : ['double-door'];
+    const wCount = wingModules.length;
+    const eachW = cornerWingM / wCount;
+    for (let i = 0; i < wCount; i++) {
+      wingBays.push({
+        index: i,
+        moduleKind: wingModules[i],
+        centerXM: -cornerWingM * 0.5 + eachW * (i + 0.5),
+        widthM: eachW,
+        isCornerZone: false,
+      });
+    }
+  }
+
+  // Sink placement along main run
+  const sinkPosition = resolveSinkPositionForSpec(
+    spec,
+    Boolean(params.includeCooktopIfKitchenDefault)
+  );
+  const sinkWidthM = Math.min(0.68, Math.max(0.32, wM * 0.28));
+  let sinkXM = 0;
+  if (sinkPosition === 'left') {
+    const minSafeLeft =
+      kitchenShape === 'l-left'
+        ? -wM * 0.5 + dM + sinkWidthM * 0.52
+        : -wM * 0.5 + sinkWidthM * 0.58;
+    sinkXM = Math.min(0, Math.max(minSafeLeft, -wM * 0.3));
+  } else if (sinkPosition === 'right') {
+    const maxSafeRight =
+      kitchenShape === 'l-right'
+        ? wM * 0.5 - dM - sinkWidthM * 0.52
+        : wM * 0.5 - sinkWidthM * 0.58;
+    sinkXM = Math.max(0, Math.min(maxSafeRight, wM * 0.3));
+  } else if (sinkPosition === 'center') {
+    sinkXM = 0;
+  }
+
+  const upperEnabled = Boolean(spec.hasUpperCabinets);
+  const upperDoorMode: CabinetDoorMode = spec.upperDoorMode ?? 'double';
+  const upperHeightM = Math.max(0.35, Math.min(1.2, (spec.upperHeightCm ?? 70) * CM_TO_M));
+  const upperDepthM = Math.max(0.2, Math.min(0.55, (spec.upperDepthCm ?? 35) * CM_TO_M));
+  const upperElevationM = Math.max(1.15, Math.min(2.4, (spec.upperElevationCm ?? 145) * CM_TO_M));
+  const upperBayCount = Math.max(1, Math.min(6, Math.round(wM / 0.65)));
+  const wingUpperLenM = isL ? Math.max(0.4, cornerWingM + dM - upperDepthM) : 0;
+  const wingBayCount = isL ? Math.max(1, Math.min(4, Math.round(wingUpperLenM / 0.65))) : 0;
+
+  return {
+    isModular,
+    kitchenShape,
+    cornerWingM,
+    sinkPosition,
+    sinkXM,
+    sinkWidthM,
+    bays,
+    wingBays,
+    upper: {
+      enabled: upperEnabled,
+      doorMode: upperDoorMode,
+      heightM: upperHeightM,
+      depthM: upperDepthM,
+      elevationM: upperElevationM,
+      bayCount: upperBayCount,
+      wingBayCount,
+    },
   };
 }
 
@@ -572,6 +890,108 @@ export function buildStarterCabinetPresets(): CustomCabinetTemplate[] {
         shelfCount: 4,
         hasHangingRod: false,
         hasSink: false,
+      },
+      createdAtMs: now,
+      updatedAtMs: now,
+    },
+    {
+      id: 'preset-kitchen-straight-combo',
+      name: '一字型廚具組合（含水槽+吊櫃）',
+      baseKind: 'kitchen_counter',
+      widthCm: 240,
+      depthCm: 62,
+      heightCm: 85,
+      elevationCm: 0,
+      defaultPlacement: 'wall',
+      color: '#f5efe6',
+      cabinetSpec: {
+        drawerCount: 3,
+        doorMode: 'double',
+        shelfCount: 1,
+        hasHangingRod: false,
+        hasSink: true,
+        sinkPosition: 'left',
+        kitchenShape: 'straight',
+        kitchenModules: ['double-door', 'drawers', 'single-left', 'double-door'],
+        hasUpperCabinets: true,
+        upperDoorMode: 'double',
+        upperHeightCm: 70,
+        upperDepthCm: 35,
+        upperElevationCm: 145,
+      },
+      createdAtMs: now,
+      updatedAtMs: now,
+    },
+    {
+      id: 'preset-kitchen-l-corner',
+      name: 'L 型轉角廚具組合（含吊櫃）',
+      baseKind: 'kitchen_counter',
+      widthCm: 240,
+      depthCm: 62,
+      heightCm: 85,
+      elevationCm: 0,
+      defaultPlacement: 'wall',
+      color: '#f8fafc',
+      cabinetSpec: {
+        drawerCount: 3,
+        doorMode: 'double',
+        shelfCount: 1,
+        hasHangingRod: false,
+        hasSink: true,
+        sinkPosition: 'left',
+        kitchenShape: 'l-right',
+        cornerWingCm: 165,
+        kitchenModules: ['double-door', 'drawers', 'single-right', 'corner'],
+        hasUpperCabinets: true,
+        upperDoorMode: 'double',
+        upperHeightCm: 72,
+        upperDepthCm: 35,
+        upperElevationCm: 145,
+      },
+      createdAtMs: now,
+      updatedAtMs: now,
+    },
+    {
+      id: 'preset-kitchen-prep-counter',
+      name: '多抽屜單雙開備餐櫃（無水槽）',
+      baseKind: 'kitchen_counter',
+      widthCm: 180,
+      depthCm: 60,
+      heightCm: 85,
+      elevationCm: 0,
+      defaultPlacement: 'wall',
+      color: '#e2e8f0',
+      cabinetSpec: {
+        drawerCount: 3,
+        doorMode: 'double',
+        shelfCount: 1,
+        hasHangingRod: false,
+        hasSink: false,
+        sinkPosition: 'none',
+        kitchenShape: 'straight',
+        kitchenModules: ['drawers', 'double-door', 'single-right'],
+      },
+      createdAtMs: now,
+      updatedAtMs: now,
+    },
+    {
+      id: 'preset-kitchen-upper-combo',
+      name: '廚房壁掛吊櫃組合（雙開+開放架）',
+      baseKind: 'wall_cabinet',
+      widthCm: 200,
+      depthCm: 35,
+      heightCm: 72,
+      elevationCm: 145,
+      defaultPlacement: 'wall',
+      color: '#ffedd5',
+      cabinetSpec: {
+        drawerCount: 0,
+        doorMode: 'double',
+        shelfCount: 1,
+        hasHangingRod: false,
+        hasSink: false,
+        kitchenShape: 'straight',
+        kitchenModules: ['single-left', 'double-door', 'open', 'single-right'],
       },
       createdAtMs: now,
       updatedAtMs: now,

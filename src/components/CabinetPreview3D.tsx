@@ -10,7 +10,7 @@ import {
   type CabinetInteractivePartHandle,
   type CabinetPartInteractionMeta,
 } from '../utils/cabinet3DBuilder';
-import { sanitizeCabinetSpec } from '../utils/cabinetDesigner';
+import { isCabinetSpecInteractable, sanitizeCabinetSpec } from '../utils/cabinetDesigner';
 import { ELEMENT_KIND_DEFAULTS, sanitizeHexColor } from '../utils/floorplanGeometry';
 
 interface CabinetPreview3DProps {
@@ -68,6 +68,7 @@ export const CabinetPreview3D: React.FC<CabinetPreview3DProps> = ({
   const interactableMeshesRef = useRef<THREE.Object3D[]>([]);
   const requestRenderRef = useRef<() => void>(() => {});
   const autoFrameNeededRef = useRef(true);
+  const lastLayoutSignatureRef = useRef('');
 
   const normalizedSpec = useMemo(
     () => sanitizeCabinetSpec(spec, baseKind, widthCm),
@@ -371,6 +372,12 @@ export const CabinetPreview3D: React.FC<CabinetPreview3DProps> = ({
       opacity: 0.48,
       wireframe: showWireframe,
     });
+    const cooktopMat = new THREE.MeshStandardMaterial({
+      color: '#1e293b',
+      roughness: 0.2,
+      metalness: 0.25,
+      wireframe: showWireframe,
+    });
     const edgeLineMat = new THREE.LineBasicMaterial({
       color: '#334155',
       transparent: true,
@@ -393,6 +400,7 @@ export const CabinetPreview3D: React.FC<CabinetPreview3DProps> = ({
         metalMat,
         countertopMat,
         waterMat,
+        cooktopMat,
         edgeLineMat,
       },
       showWireframe,
@@ -421,17 +429,39 @@ export const CabinetPreview3D: React.FC<CabinetPreview3DProps> = ({
       return changed ? next : prev;
     });
 
+    const layoutSig = `${baseKind}:${normalizedSpec.kitchenShape ?? 'straight'}:${
+      normalizedSpec.hasUpperCabinets ? 'upper' : 'base'
+    }:${Math.round(widthCm / 60)}`;
+    if (lastLayoutSignatureRef.current !== layoutSig) {
+      lastLayoutSignatureRef.current = layoutSig;
+      autoFrameNeededRef.current = true;
+    }
+
     if (autoFrameNeededRef.current && cameraRef.current && controlsRef.current) {
       autoFrameNeededRef.current = false;
       const wM = Math.max(0.2, widthCm * 0.01);
-      const dM = Math.max(0.15, depthCm * 0.01);
-      const hM = Math.max(0.2, heightCm * 0.01);
+      const wingM =
+        normalizedSpec.kitchenShape && normalizedSpec.kitchenShape !== 'straight'
+          ? (normalizedSpec.cornerWingCm ?? 160) * 0.01
+          : 0;
+      const dM = Math.max(0.15, depthCm * 0.01) + wingM;
+      const upperTopM = normalizedSpec.hasUpperCabinets
+        ? ((normalizedSpec.upperElevationCm ?? 145) + (normalizedSpec.upperHeightCm ?? 70)) * 0.01
+        : 0;
+      const hM = Math.max(0.2, heightCm * 0.01, upperTopM);
       const maxDim = Math.max(wM, dM, hM, 0.8);
-      controlsRef.current.target.set(0, hM * 0.5, 0);
+      const targetZ = wingM > 0 ? wingM * 0.35 : 0;
+      const targetX =
+        normalizedSpec.kitchenShape === 'l-left'
+          ? -wM * 0.08
+          : normalizedSpec.kitchenShape === 'l-right'
+            ? wM * 0.08
+            : 0;
+      controlsRef.current.target.set(targetX, hM * 0.48, targetZ);
       cameraRef.current.position.set(
-        maxDim * 0.85,
-        Math.max(hM * 0.72, 0.55) + maxDim * 0.25,
-        maxDim * 1.45
+        targetX + maxDim * 0.78,
+        Math.max(hM * 0.72, 0.65) + maxDim * 0.25,
+        targetZ + maxDim * 1.45
       );
       controlsRef.current.update();
     }
@@ -463,21 +493,34 @@ export const CabinetPreview3D: React.FC<CabinetPreview3DProps> = ({
     const controls = controlsRef.current;
     if (!camera || !controls) return;
     const wM = Math.max(0.2, widthCm * 0.01);
-    const dM = Math.max(0.15, depthCm * 0.01);
-    const hM = Math.max(0.2, heightCm * 0.01);
+    const wingM =
+      normalizedSpec.kitchenShape && normalizedSpec.kitchenShape !== 'straight'
+        ? (normalizedSpec.cornerWingCm ?? 160) * 0.01
+        : 0;
+    const dM = Math.max(0.15, depthCm * 0.01) + wingM;
+    const upperTopM = normalizedSpec.hasUpperCabinets
+      ? ((normalizedSpec.upperElevationCm ?? 145) + (normalizedSpec.upperHeightCm ?? 70)) * 0.01
+      : 0;
+    const hM = Math.max(0.2, heightCm * 0.01, upperTopM);
     const maxDim = Math.max(wM, dM, hM, 0.8);
-    controls.target.set(0, hM * 0.5, 0);
+    const targetZ = wingM > 0 ? wingM * 0.35 : 0;
+    const targetX =
+      normalizedSpec.kitchenShape === 'l-left'
+        ? -wM * 0.08
+        : normalizedSpec.kitchenShape === 'l-right'
+          ? wM * 0.08
+          : 0;
+    controls.target.set(targetX, hM * 0.48, targetZ);
     camera.position.set(
-      maxDim * 0.85,
-      Math.max(hM * 0.72, 0.55) + maxDim * 0.25,
-      maxDim * 1.45
+      targetX + maxDim * 0.78,
+      Math.max(hM * 0.72, 0.65) + maxDim * 0.25,
+      targetZ + maxDim * 1.45
     );
     controls.update();
     requestRenderRef.current();
   };
 
-  const hasInteractableParts =
-    normalizedSpec.doorMode !== 'none' || normalizedSpec.drawerCount > 0;
+  const hasInteractableParts = isCabinetSpecInteractable(normalizedSpec);
 
   return (
     <div

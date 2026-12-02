@@ -1,8 +1,10 @@
 import * as THREE from 'three';
-import type { CabinetBaseKind, CabinetSpec } from '../types/floorplan';
+import type { CabinetBaseKind, CabinetDoorMode, CabinetSpec, KitchenModuleKind } from '../types/floorplan';
 import {
   computeCabinetCompartmentLayout,
+  computeKitchenModularLayout,
   sanitizeCabinetSpec,
+  type KitchenBayLayoutItem,
 } from './cabinetDesigner';
 
 export interface CabinetPartInteractionMeta {
@@ -52,6 +54,18 @@ export function applyCabinetPartProgress(
   }
 }
 
+export interface Cabinet3DMaterials {
+  bodyMat: THREE.Material;
+  interiorMat: THREE.Material;
+  doorMat: THREE.Material;
+  plinthMat: THREE.Material;
+  metalMat: THREE.Material;
+  countertopMat: THREE.Material;
+  waterMat: THREE.Material;
+  cooktopMat?: THREE.Material;
+  edgeLineMat: THREE.LineBasicMaterial;
+}
+
 export interface BuildCabinet3DOptions {
   elementId: string;
   elementName: string;
@@ -60,22 +74,728 @@ export interface BuildCabinet3DOptions {
   depthCm: number;
   heightCm: number;
   spec: CabinetSpec;
-  materials: {
-    bodyMat: THREE.Material;
-    interiorMat: THREE.Material;
-    doorMat: THREE.Material;
-    plinthMat: THREE.Material;
-    metalMat: THREE.Material;
-    countertopMat: THREE.Material;
-    waterMat: THREE.Material;
-    cooktopMat?: THREE.Material;
-    edgeLineMat: THREE.LineBasicMaterial;
-  };
+  materials: Cabinet3DMaterials;
   showWireframe?: boolean;
   includeCooktopIfKitchenDefault?: boolean;
   castShadow?: boolean;
   receiveShadow?: boolean;
   openPartsMap?: Record<string, boolean>;
+}
+
+interface PopulateBayParams {
+  targetGroup: THREE.Group;
+  elementId: string;
+  elementName: string;
+  prefix: string;
+  moduleKind: KitchenModuleKind;
+  bayCenterXM: number;
+  bayWidthM: number;
+  depthM: number;
+  panelTM: number;
+  cavBottomYM: number;
+  cavTopYM: number;
+  materials: Cabinet3DMaterials;
+  showWireframe: boolean;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  openPartsMap: Record<string, boolean>;
+  parts: CabinetInteractivePartHandle[];
+  interactableMeshes: THREE.Object3D[];
+  shelfCountOverride?: number;
+}
+
+function addHingedDoorLeaf(params: {
+  targetGroup: THREE.Group;
+  elementId: string;
+  elementName: string;
+  partId: string;
+  doorLabel: string;
+  hingeXM: number;
+  centerYM: number;
+  frontZ: number;
+  leafWidthM: number;
+  leafHeightM: number;
+  leafCenterOffsetXM: number;
+  handleOffsetXM: number;
+  openAngleRad: number;
+  panelTM: number;
+  materials: Cabinet3DMaterials;
+  showWireframe: boolean;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  openPartsMap: Record<string, boolean>;
+  parts: CabinetInteractivePartHandle[];
+  interactableMeshes: THREE.Object3D[];
+}): void {
+  const {
+    targetGroup,
+    elementId,
+    elementName,
+    partId,
+    doorLabel,
+    hingeXM,
+    centerYM,
+    frontZ,
+    leafWidthM,
+    leafHeightM,
+    leafCenterOffsetXM,
+    handleOffsetXM,
+    openAngleRad,
+    panelTM,
+    materials,
+    showWireframe,
+    castShadow,
+    receiveShadow,
+    openPartsMap,
+    parts,
+    interactableMeshes,
+  } = params;
+
+  const pivot = new THREE.Group();
+  pivot.position.set(hingeXM, centerYM, frontZ);
+
+  const key = getCabinetPartKey(elementId, partId);
+  const label = `${elementName} · ${doorLabel}`;
+  const meta: CabinetPartInteractionMeta = {
+    elementId,
+    partId,
+    partType: 'door',
+    label,
+  };
+
+  const doorPanel = new THREE.Mesh(
+    new THREE.BoxGeometry(leafWidthM, leafHeightM, panelTM),
+    materials.doorMat
+  );
+  doorPanel.position.set(leafCenterOffsetXM, 0, 0);
+  doorPanel.castShadow = castShadow;
+  doorPanel.receiveShadow = receiveShadow;
+  doorPanel.userData.cabinetInteract = meta;
+  pivot.add(doorPanel);
+  interactableMeshes.push(doorPanel);
+
+  const handleH = Math.min(0.22, leafHeightM * 0.28);
+  const doorHandle = new THREE.Mesh(
+    new THREE.BoxGeometry(0.014, handleH, 0.022),
+    materials.metalMat
+  );
+  const handleYOffset = leafHeightM > 0.65 ? -leafHeightM * 0.06 : 0;
+  doorHandle.position.set(
+    leafCenterOffsetXM + handleOffsetXM,
+    handleYOffset,
+    panelTM * 0.5 + 0.011
+  );
+  doorHandle.userData.cabinetInteract = meta;
+  pivot.add(doorHandle);
+  interactableMeshes.push(doorHandle);
+
+  if (showWireframe) {
+    const outline = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(leafWidthM, leafHeightM, panelTM), 20),
+      materials.edgeLineMat
+    );
+    outline.position.copy(doorPanel.position);
+    pivot.add(outline);
+  }
+
+  const handle: CabinetInteractivePartHandle = {
+    elementId,
+    partId,
+    key,
+    partType: 'door',
+    label,
+    pivot,
+    closedAngleRad: 0,
+    openAngleRad,
+    currentProgress: openPartsMap[key] ? 1 : 0,
+  };
+  applyCabinetPartProgress(handle, handle.currentProgress);
+  parts.push(handle);
+  targetGroup.add(pivot);
+}
+
+function addSlidingDrawer(params: {
+  targetGroup: THREE.Group;
+  elementId: string;
+  elementName: string;
+  partId: string;
+  drawerLabel: string;
+  centerXM: number;
+  yCenterM: number;
+  frontZ: number;
+  frontWidthM: number;
+  boxWidthM: number;
+  heightM: number;
+  boxDepthM: number;
+  openSlideZM: number;
+  panelTM: number;
+  materials: Cabinet3DMaterials;
+  showWireframe: boolean;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  openPartsMap: Record<string, boolean>;
+  parts: CabinetInteractivePartHandle[];
+  interactableMeshes: THREE.Object3D[];
+}): void {
+  const {
+    targetGroup,
+    elementId,
+    elementName,
+    partId,
+    drawerLabel,
+    centerXM,
+    yCenterM,
+    frontZ,
+    frontWidthM,
+    boxWidthM,
+    heightM,
+    boxDepthM,
+    openSlideZM,
+    panelTM,
+    materials,
+    showWireframe,
+    castShadow,
+    receiveShadow,
+    openPartsMap,
+    parts,
+    interactableMeshes,
+  } = params;
+
+  const drawerGroup = new THREE.Group();
+  drawerGroup.position.set(centerXM, yCenterM, 0);
+
+  const key = getCabinetPartKey(elementId, partId);
+  const label = `${elementName} · ${drawerLabel}`;
+  const meta: CabinetPartInteractionMeta = {
+    elementId,
+    partId,
+    partType: 'drawer',
+    label,
+  };
+
+  const boxH = Math.max(0.03, heightM * 0.72);
+  const boxWallT = 0.012;
+  const boxCenterZ = frontZ - panelTM * 0.5 - boxDepthM * 0.5;
+  const boxYOffset = -heightM * 0.1;
+
+  const dBottom = new THREE.Mesh(
+    new THREE.BoxGeometry(boxWidthM, boxWallT, boxDepthM),
+    materials.interiorMat
+  );
+  dBottom.position.set(0, boxYOffset - boxH * 0.5 + boxWallT * 0.5, boxCenterZ);
+  drawerGroup.add(dBottom);
+
+  const dLeft = new THREE.Mesh(
+    new THREE.BoxGeometry(boxWallT, boxH, boxDepthM),
+    materials.interiorMat
+  );
+  dLeft.position.set(-boxWidthM * 0.5 + boxWallT * 0.5, boxYOffset, boxCenterZ);
+  drawerGroup.add(dLeft);
+
+  const dRight = new THREE.Mesh(
+    new THREE.BoxGeometry(boxWallT, boxH, boxDepthM),
+    materials.interiorMat
+  );
+  dRight.position.set(boxWidthM * 0.5 - boxWallT * 0.5, boxYOffset, boxCenterZ);
+  drawerGroup.add(dRight);
+
+  const dBack = new THREE.Mesh(
+    new THREE.BoxGeometry(Math.max(0.04, boxWidthM - boxWallT * 2), boxH, boxWallT),
+    materials.interiorMat
+  );
+  dBack.position.set(0, boxYOffset, boxCenterZ - boxDepthM * 0.5 + boxWallT * 0.5);
+  drawerGroup.add(dBack);
+
+  const dFront = new THREE.Mesh(
+    new THREE.BoxGeometry(frontWidthM, heightM, panelTM),
+    materials.doorMat
+  );
+  dFront.position.set(0, 0, frontZ);
+  dFront.castShadow = castShadow;
+  dFront.receiveShadow = receiveShadow;
+  dFront.userData.cabinetInteract = meta;
+  drawerGroup.add(dFront);
+  interactableMeshes.push(dFront);
+
+  const pullBar = new THREE.Mesh(
+    new THREE.BoxGeometry(Math.min(0.18, frontWidthM * 0.42), 0.014, 0.022),
+    materials.metalMat
+  );
+  pullBar.position.set(0, 0, frontZ + panelTM * 0.5 + 0.011);
+  pullBar.userData.cabinetInteract = meta;
+  drawerGroup.add(pullBar);
+  interactableMeshes.push(pullBar);
+
+  if (showWireframe) {
+    const outline = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(frontWidthM, heightM, panelTM), 20),
+      materials.edgeLineMat
+    );
+    outline.position.copy(dFront.position);
+    drawerGroup.add(outline);
+  }
+
+  const handle: CabinetInteractivePartHandle = {
+    elementId,
+    partId,
+    key,
+    partType: 'drawer',
+    label,
+    drawerGroup,
+    closedZ: 0,
+    openZ: openSlideZM,
+    currentProgress: openPartsMap[key] ? 1 : 0,
+  };
+  applyCabinetPartProgress(handle, handle.currentProgress);
+  parts.push(handle);
+  targetGroup.add(drawerGroup);
+}
+
+function populateCabinetBay(params: PopulateBayParams): void {
+  const {
+    targetGroup,
+    elementId,
+    elementName,
+    prefix,
+    moduleKind,
+    bayCenterXM,
+    bayWidthM,
+    depthM,
+    panelTM,
+    cavBottomYM,
+    cavTopYM,
+    materials,
+    showWireframe,
+    castShadow,
+    receiveShadow,
+    openPartsMap,
+    parts,
+    interactableMeshes,
+    shelfCountOverride,
+  } = params;
+
+  const cavHeightM = Math.max(0.1, cavTopYM - cavBottomYM);
+  const innerW = Math.max(0.08, bayWidthM - panelTM * 1.1);
+  const innerD = Math.max(0.08, depthM - panelTM * 2.2);
+  const backBoardT = Math.max(0.01, panelTM * 0.7);
+  const frontZ = depthM * 0.5 - panelTM * 0.5;
+
+  if (moduleKind === 'drawers') {
+    const count = 3;
+    const gapM = 0.008;
+    const perDrawerH = Math.max(0.05, (cavHeightM - gapM * (count + 1)) / count);
+    const boxDepthM = Math.max(0.08, innerD - 0.02);
+    const openSlideZM = Math.max(0.07, Math.min(depthM * 0.6, 0.34));
+    const frontW = Math.max(0.08, bayWidthM - 0.014);
+    for (let i = 0; i < count; i++) {
+      const yCenterM = cavBottomYM + gapM + perDrawerH * 0.5 + i * (perDrawerH + gapM);
+      addSlidingDrawer({
+        targetGroup,
+        elementId,
+        elementName,
+        partId: `${prefix}-drawer-${i}`,
+        drawerLabel: `${prefix.includes('wing') ? '轉角翼' : ''}抽屜 #${i + 1}`,
+        centerXM: bayCenterXM,
+        yCenterM,
+        frontZ,
+        frontWidthM: frontW,
+        boxWidthM: Math.max(0.06, innerW - 0.016),
+        heightM: perDrawerH,
+        boxDepthM,
+        openSlideZM,
+        panelTM,
+        materials,
+        showWireframe,
+        castShadow,
+        receiveShadow,
+        openPartsMap,
+        parts,
+        interactableMeshes,
+      });
+    }
+    return;
+  }
+
+  // Interior shelves for non-drawer modules
+  const shelfCount = shelfCountOverride ?? (moduleKind === 'open' ? 2 : 1);
+  const shelfT = Math.max(0.012, panelTM * 0.8);
+  const shelfDepth = Math.max(0.06, innerD - 0.015);
+  if (moduleKind === 'corner') {
+    // Rotating lazy-susan turntable shelf inside corner bay
+    const diskR = Math.max(0.08, Math.min(innerW, shelfDepth) * 0.42);
+    const disk = new THREE.Mesh(
+      new THREE.CylinderGeometry(diskR, diskR, 0.016, 20),
+      materials.interiorMat
+    );
+    disk.position.set(bayCenterXM, cavBottomYM + cavHeightM * 0.48, 0);
+    disk.receiveShadow = receiveShadow;
+    targetGroup.add(disk);
+
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.014, 0.014, cavHeightM * 0.9, 12),
+      materials.metalMat
+    );
+    pole.position.set(bayCenterXM, cavBottomYM + cavHeightM * 0.5, 0);
+    targetGroup.add(pole);
+  } else if (shelfCount > 0 && cavHeightM >= 0.22) {
+    for (let s = 1; s <= shelfCount; s++) {
+      const sy = cavBottomYM + (cavHeightM * s) / (shelfCount + 1);
+      const shelf = new THREE.Mesh(
+        new THREE.BoxGeometry(innerW - 0.004, shelfT, shelfDepth),
+        materials.interiorMat
+      );
+      shelf.position.set(
+        bayCenterXM,
+        sy,
+        -depthM * 0.5 + backBoardT + shelfDepth * 0.5 + 0.005
+      );
+      shelf.receiveShadow = receiveShadow;
+      targetGroup.add(shelf);
+    }
+  }
+
+  if (moduleKind === 'open') {
+    return;
+  }
+
+  const doorGap = 0.008;
+  const doorH = Math.max(0.08, cavHeightM - 0.014);
+  const centerYM = cavBottomYM + cavHeightM * 0.5;
+  const swingAngleRad = 1.72;
+
+  if (moduleKind === 'double-door' || moduleKind === 'corner') {
+    const leafW = Math.max(0.07, (bayWidthM - doorGap * 3) * 0.5);
+    addHingedDoorLeaf({
+      targetGroup,
+      elementId,
+      elementName,
+      partId: `${prefix}-door-left`,
+      doorLabel: moduleKind === 'corner' ? '轉角左門片' : '左門片',
+      hingeXM: bayCenterXM - bayWidthM * 0.5 + doorGap,
+      centerYM,
+      frontZ,
+      leafWidthM: leafW,
+      leafHeightM: doorH,
+      leafCenterOffsetXM: leafW * 0.5,
+      handleOffsetXM: leafW * 0.35,
+      openAngleRad: -swingAngleRad,
+      panelTM,
+      materials,
+      showWireframe,
+      castShadow,
+      receiveShadow,
+      openPartsMap,
+      parts,
+      interactableMeshes,
+    });
+    addHingedDoorLeaf({
+      targetGroup,
+      elementId,
+      elementName,
+      partId: `${prefix}-door-right`,
+      doorLabel: moduleKind === 'corner' ? '轉角右門片' : '右門片',
+      hingeXM: bayCenterXM + bayWidthM * 0.5 - doorGap,
+      centerYM,
+      frontZ,
+      leafWidthM: leafW,
+      leafHeightM: doorH,
+      leafCenterOffsetXM: -leafW * 0.5,
+      handleOffsetXM: -leafW * 0.35,
+      openAngleRad: swingAngleRad,
+      panelTM,
+      materials,
+      showWireframe,
+      castShadow,
+      receiveShadow,
+      openPartsMap,
+      parts,
+      interactableMeshes,
+    });
+  } else if (moduleKind === 'single-left') {
+    const leafW = Math.max(0.09, bayWidthM - doorGap * 2);
+    addHingedDoorLeaf({
+      targetGroup,
+      elementId,
+      elementName,
+      partId: `${prefix}-door-left`,
+      doorLabel: '左開門',
+      hingeXM: bayCenterXM - bayWidthM * 0.5 + doorGap,
+      centerYM,
+      frontZ,
+      leafWidthM: leafW,
+      leafHeightM: doorH,
+      leafCenterOffsetXM: leafW * 0.5,
+      handleOffsetXM: leafW * 0.36,
+      openAngleRad: -swingAngleRad,
+      panelTM,
+      materials,
+      showWireframe,
+      castShadow,
+      receiveShadow,
+      openPartsMap,
+      parts,
+      interactableMeshes,
+    });
+  } else if (moduleKind === 'single-right') {
+    const leafW = Math.max(0.09, bayWidthM - doorGap * 2);
+    addHingedDoorLeaf({
+      targetGroup,
+      elementId,
+      elementName,
+      partId: `${prefix}-door-right`,
+      doorLabel: '右開門',
+      hingeXM: bayCenterXM + bayWidthM * 0.5 - doorGap,
+      centerYM,
+      frontZ,
+      leafWidthM: leafW,
+      leafHeightM: doorH,
+      leafCenterOffsetXM: -leafW * 0.5,
+      handleOffsetXM: -leafW * 0.36,
+      openAngleRad: swingAngleRad,
+      panelTM,
+      materials,
+      showWireframe,
+      castShadow,
+      receiveShadow,
+      openPartsMap,
+      parts,
+      interactableMeshes,
+    });
+  }
+}
+
+function buildSinkAndCooktopOnTop(params: {
+  cabGroup: THREE.Group;
+  wM: number;
+  dM: number;
+  hM: number;
+  sinkXM: number;
+  sinkWidthM: number;
+  hasSink: boolean;
+  showCooktop: boolean;
+  cooktopXM: number;
+  materials: Cabinet3DMaterials;
+}): void {
+  const {
+    cabGroup,
+    dM,
+    hM,
+    sinkXM,
+    sinkWidthM,
+    hasSink,
+    showCooktop,
+    cooktopXM,
+    materials,
+  } = params;
+
+  if (hasSink) {
+    const sinkW = Math.min(0.66, Math.max(0.28, sinkWidthM));
+    const sinkD = Math.min(dM * 0.68, 0.44);
+    const sinkZ = 0.025;
+
+    const sinkRim = new THREE.Mesh(
+      new THREE.BoxGeometry(sinkW, 0.012, sinkD),
+      materials.metalMat
+    );
+    sinkRim.position.set(sinkXM, hM + 0.006, sinkZ);
+    cabGroup.add(sinkRim);
+
+    const basinWater = new THREE.Mesh(
+      new THREE.BoxGeometry(Math.max(0.08, sinkW * 0.84), 0.014, Math.max(0.08, sinkD * 0.78)),
+      materials.waterMat
+    );
+    basinWater.position.set(sinkXM, hM + 0.008, sinkZ);
+    cabGroup.add(basinWater);
+
+    const drain = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.022, 0.004, 14),
+      materials.metalMat
+    );
+    drain.position.set(sinkXM, hM + 0.016, sinkZ);
+    cabGroup.add(drain);
+
+    const faucetBaseZ = sinkZ - sinkD * 0.5 - 0.03;
+    const clampedFaucetZ = Math.max(-dM * 0.44, faucetBaseZ);
+
+    const faucetStem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.013, 0.016, 0.16, 12),
+      materials.metalMat
+    );
+    faucetStem.position.set(sinkXM, hM + 0.08, clampedFaucetZ);
+    cabGroup.add(faucetStem);
+
+    const faucetNeck = new THREE.Mesh(
+      new THREE.BoxGeometry(0.022, 0.02, 0.11),
+      materials.metalMat
+    );
+    faucetNeck.position.set(sinkXM, hM + 0.155, clampedFaucetZ + 0.048);
+    cabGroup.add(faucetNeck);
+
+    const faucetSpoutTip = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.01, 0.01, 0.028, 10),
+      materials.metalMat
+    );
+    faucetSpoutTip.position.set(sinkXM, hM + 0.136, clampedFaucetZ + 0.095);
+    cabGroup.add(faucetSpoutTip);
+  }
+
+  if (showCooktop && materials.cooktopMat) {
+    const hobW = Math.min(0.64, Math.max(0.36, sinkWidthM * 0.95));
+    const hobD = Math.min(0.42, dM * 0.64);
+    const hob = new THREE.Mesh(
+      new THREE.BoxGeometry(hobW, 0.014, hobD),
+      materials.cooktopMat
+    );
+    hob.position.set(cooktopXM, hM + 0.007, 0.01);
+    cabGroup.add(hob);
+
+    const ringR = Math.min(0.085, hobW * 0.16);
+    const burnerGeo = new THREE.CylinderGeometry(ringR, ringR, 0.004, 18);
+    for (const bOff of [-hobW * 0.22, hobW * 0.22]) {
+      const burner = new THREE.Mesh(burnerGeo, materials.metalMat);
+      burner.position.set(cooktopXM + bOff, hM + 0.016, 0.01);
+      cabGroup.add(burner);
+    }
+  }
+}
+
+function buildUpperWallCabinetRun(params: {
+  targetGroup: THREE.Group;
+  elementId: string;
+  elementName: string;
+  prefix: string;
+  runWidthM: number;
+  depthM: number;
+  heightM: number;
+  bayCount: number;
+  doorMode: CabinetDoorMode;
+  materials: Cabinet3DMaterials;
+  showWireframe: boolean;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  openPartsMap: Record<string, boolean>;
+  parts: CabinetInteractivePartHandle[];
+  interactableMeshes: THREE.Object3D[];
+}): void {
+  const {
+    targetGroup,
+    elementId,
+    elementName,
+    prefix,
+    runWidthM,
+    depthM,
+    heightM,
+    bayCount,
+    doorMode,
+    materials,
+    showWireframe,
+    castShadow,
+    receiveShadow,
+    openPartsMap,
+    parts,
+    interactableMeshes,
+  } = params;
+
+  const panelTM = Math.min(0.018, runWidthM * 0.04, depthM * 0.08);
+  const carcassDepth = Math.max(0.08, depthM - panelTM);
+  const carcassCenterZ = -panelTM * 0.5;
+  const cavBottomYM = panelTM;
+  const cavTopYM = Math.max(cavBottomYM + 0.1, heightM - panelTM);
+  const cavHeightM = cavTopYM - cavBottomYM;
+  const interiorWM = Math.max(0.08, runWidthM - panelTM * 2);
+  const backBoardT = Math.max(0.01, panelTM * 0.65);
+
+  const bottomPanel = new THREE.Mesh(
+    new THREE.BoxGeometry(runWidthM, panelTM, carcassDepth),
+    materials.bodyMat
+  );
+  bottomPanel.position.set(0, panelTM * 0.5, carcassCenterZ);
+  bottomPanel.castShadow = castShadow;
+  bottomPanel.receiveShadow = receiveShadow;
+  targetGroup.add(bottomPanel);
+
+  const topPanel = new THREE.Mesh(
+    new THREE.BoxGeometry(runWidthM, panelTM, carcassDepth),
+    materials.bodyMat
+  );
+  topPanel.position.set(0, heightM - panelTM * 0.5, carcassCenterZ);
+  topPanel.castShadow = castShadow;
+  topPanel.receiveShadow = receiveShadow;
+  targetGroup.add(topPanel);
+
+  const leftSide = new THREE.Mesh(
+    new THREE.BoxGeometry(panelTM, cavHeightM, carcassDepth),
+    materials.bodyMat
+  );
+  leftSide.position.set(-runWidthM * 0.5 + panelTM * 0.5, cavBottomYM + cavHeightM * 0.5, carcassCenterZ);
+  targetGroup.add(leftSide);
+
+  const rightSide = new THREE.Mesh(
+    new THREE.BoxGeometry(panelTM, cavHeightM, carcassDepth),
+    materials.bodyMat
+  );
+  rightSide.position.set(runWidthM * 0.5 - panelTM * 0.5, cavBottomYM + cavHeightM * 0.5, carcassCenterZ);
+  targetGroup.add(rightSide);
+
+  const backPanel = new THREE.Mesh(
+    new THREE.BoxGeometry(interiorWM + 0.002, cavHeightM, backBoardT),
+    materials.interiorMat
+  );
+  backPanel.position.set(0, cavBottomYM + cavHeightM * 0.5, -depthM * 0.5 + backBoardT * 0.5);
+  targetGroup.add(backPanel);
+
+  const bayW = runWidthM / bayCount;
+  const modKind: KitchenModuleKind =
+    doorMode === 'none'
+      ? 'open'
+      : doorMode === 'single-left'
+        ? 'single-left'
+        : doorMode === 'single-right'
+          ? 'single-right'
+          : 'double-door';
+
+  for (let i = 0; i < bayCount; i++) {
+    if (i > 0) {
+      const divX = -runWidthM * 0.5 + bayW * i;
+      const divMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(panelTM * 0.75, cavHeightM, Math.max(0.06, depthM - panelTM * 1.4)),
+        materials.interiorMat
+      );
+      divMesh.position.set(divX, cavBottomYM + cavHeightM * 0.5, carcassCenterZ);
+      targetGroup.add(divMesh);
+    }
+    const centerXM = -runWidthM * 0.5 + bayW * (i + 0.5);
+    populateCabinetBay({
+      targetGroup,
+      elementId,
+      elementName,
+      prefix: `${prefix}-${i}`,
+      moduleKind: modKind,
+      bayCenterXM: centerXM,
+      bayWidthM: bayW,
+      depthM,
+      panelTM,
+      cavBottomYM,
+      cavTopYM,
+      materials,
+      showWireframe,
+      castShadow,
+      receiveShadow,
+      openPartsMap,
+      parts,
+      interactableMeshes,
+      shelfCountOverride: 1,
+    });
+  }
+
+  if (showWireframe) {
+    const outerOutline = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(runWidthM, heightM, depthM), 20),
+      materials.edgeLineMat
+    );
+    outerOutline.position.set(0, heightM * 0.5, 0);
+    targetGroup.add(outerOutline);
+  }
 }
 
 export function buildInteractiveCabinetMesh(options: BuildCabinet3DOptions): {
@@ -106,6 +826,14 @@ export function buildInteractiveCabinetMesh(options: BuildCabinet3DOptions): {
     baseKind,
     spec,
   });
+  const modular = computeKitchenModularLayout({
+    widthCm,
+    depthCm,
+    heightCm,
+    baseKind,
+    spec,
+    includeCooktopIfKitchenDefault,
+  });
 
   const {
     wM,
@@ -132,8 +860,9 @@ export function buildInteractiveCabinetMesh(options: BuildCabinet3DOptions): {
 
   const carcassDepth = Math.max(0.08, dM - panelTM);
   const carcassCenterZ = -panelTM * 0.5;
+  const backBoardT = Math.max(0.01, panelTM * 0.7);
 
-  // 1. Plinth (floor-standing cabinets)
+  // 1. Main Run Carcass (plinth, bottom, sides, back)
   if (plinthHM > 0.005) {
     const plinth = new THREE.Mesh(
       new THREE.BoxGeometry(Math.max(0.08, wM - 0.015), plinthHM, Math.max(0.06, dM - 0.045)),
@@ -145,7 +874,6 @@ export function buildInteractiveCabinetMesh(options: BuildCabinet3DOptions): {
     cabGroup.add(plinth);
   }
 
-  // 2. Hollow carcass panels (bottom, left, right, back) so opening doors exposes interior
   const bottomPanel = new THREE.Mesh(
     new THREE.BoxGeometry(wM, panelTM, carcassDepth),
     materials.bodyMat
@@ -173,33 +901,17 @@ export function buildInteractiveCabinetMesh(options: BuildCabinet3DOptions): {
   rightSide.receiveShadow = receiveShadow;
   cabGroup.add(rightSide);
 
-  const backBoardT = Math.max(0.01, panelTM * 0.7);
   const backPanel = new THREE.Mesh(
     new THREE.BoxGeometry(interiorWM + 0.002, cavHeightM, backBoardT),
     materials.interiorMat
   );
-  backPanel.position.set(
-    0,
-    cavBottomYM + cavHeightM * 0.5,
-    -dM * 0.5 + backBoardT * 0.5
-  );
+  backPanel.position.set(0, cavBottomYM + cavHeightM * 0.5, -dM * 0.5 + backBoardT * 0.5);
   backPanel.receiveShadow = receiveShadow;
   cabGroup.add(backPanel);
 
-  // Horizontal divider between drawer stack and upper door/shelf zone
-  if (drawers.length > 0 && layout.upperHeightM > 0.06) {
-    const dividerT = Math.max(0.012, panelTM * 0.8);
-    const divider = new THREE.Mesh(
-      new THREE.BoxGeometry(interiorWM, dividerT, interiorDM),
-      materials.interiorMat
-    );
-    divider.position.set(0, upperBottomYM, carcassCenterZ - 0.005);
-    divider.receiveShadow = receiveShadow;
-    cabGroup.add(divider);
-  }
-
-  // 3. Top Cap / Countertop & Optional Integrated Sink
-  if (spec.hasSink || baseKind === 'kitchen_counter') {
+  // 2. Top Slab / Countertop + Sink + Optional Cooktop
+  const isCounterStyle = spec.hasSink || baseKind === 'kitchen_counter';
+  if (isCounterStyle) {
     const topSlab = new THREE.Mesh(
       new THREE.BoxGeometry(wM + 0.012, topTrimHM, dM + 0.012),
       materials.countertopMat
@@ -217,82 +929,30 @@ export function buildInteractiveCabinetMesh(options: BuildCabinet3DOptions): {
     backsplash.position.set(0, hM + splashH * 0.5, -dM * 0.5 + 0.006);
     cabGroup.add(backsplash);
 
-    if (spec.hasSink) {
-      const hasRightCooktop = Boolean(includeCooktopIfKitchenDefault && materials.cooktopMat && wM >= 1.2);
-      const sinkW = hasRightCooktop
-        ? Math.min(0.64, wM * 0.3)
-        : Math.min(wM * 0.72, 0.68);
-      const sinkD = Math.min(dM * 0.68, 0.44);
-      const sinkX = hasRightCooktop ? -wM * 0.25 : 0;
-      const sinkZ = 0.025;
+    const showCooktop =
+      Boolean(materials.cooktopMat) &&
+      baseKind === 'kitchen_counter' &&
+      ((includeCooktopIfKitchenDefault && wM >= 1.2) ||
+        (wM >= 1.55 &&
+          (modular.sinkPosition === 'left' || modular.sinkPosition === 'right')));
 
-      // Outer stainless sink rim
-      const sinkRim = new THREE.Mesh(
-        new THREE.BoxGeometry(sinkW, 0.012, sinkD),
-        materials.metalMat
-      );
-      sinkRim.position.set(sinkX, hM + 0.006, sinkZ);
-      cabGroup.add(sinkRim);
+    const cooktopXM =
+      modular.sinkPosition === 'right'
+        ? Math.max(-wM * 0.34, modular.kitchenShape === 'l-left' ? -wM * 0.5 + dM + 0.38 : -wM * 0.28)
+        : Math.min(wM * 0.34, modular.kitchenShape === 'l-right' ? wM * 0.5 - dM - 0.38 : wM * 0.28);
 
-      // Recessed basin water/bottom tint
-      const basinWater = new THREE.Mesh(
-        new THREE.BoxGeometry(Math.max(0.08, sinkW * 0.84), 0.014, Math.max(0.08, sinkD * 0.78)),
-        materials.waterMat
-      );
-      basinWater.position.set(sinkX, hM + 0.008, sinkZ);
-      cabGroup.add(basinWater);
-
-      // Drain ring
-      const drain = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.022, 0.022, 0.004, 14),
-        materials.metalMat
-      );
-      drain.position.set(sinkX, hM + 0.016, sinkZ);
-      cabGroup.add(drain);
-
-      // Gooseneck faucet
-      const faucetBaseZ = sinkZ - sinkD * 0.5 - 0.03;
-      const faucetStem = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.013, 0.016, 0.16, 12),
-        materials.metalMat
-      );
-      faucetStem.position.set(sinkX, hM + 0.08, Math.max(-dM * 0.44, faucetBaseZ));
-      cabGroup.add(faucetStem);
-
-      const faucetNeck = new THREE.Mesh(
-        new THREE.BoxGeometry(0.022, 0.02, 0.11),
-        materials.metalMat
-      );
-      faucetNeck.position.set(sinkX, hM + 0.155, Math.max(-dM * 0.44, faucetBaseZ) + 0.048);
-      cabGroup.add(faucetNeck);
-
-      const faucetSpoutTip = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.01, 0.01, 0.028, 10),
-        materials.metalMat
-      );
-      faucetSpoutTip.position.set(sinkX, hM + 0.136, Math.max(-dM * 0.44, faucetBaseZ) + 0.095);
-      cabGroup.add(faucetSpoutTip);
-
-      if (hasRightCooktop && materials.cooktopMat) {
-        const hobW = Math.min(0.68, wM * 0.28);
-        const hobD = Math.min(0.42, dM * 0.64);
-        const hobX = wM * 0.24;
-        const hob = new THREE.Mesh(
-          new THREE.BoxGeometry(hobW, 0.014, hobD),
-          materials.cooktopMat
-        );
-        hob.position.set(hobX, hM + 0.007, 0.01);
-        cabGroup.add(hob);
-
-        const ringR = Math.min(0.09, hobW * 0.16);
-        const burnerGeo = new THREE.CylinderGeometry(ringR, ringR, 0.004, 18);
-        for (const bOff of [-hobW * 0.22, hobW * 0.22]) {
-          const burner = new THREE.Mesh(burnerGeo, materials.metalMat);
-          burner.position.set(hobX + bOff, hM + 0.016, 0.01);
-          cabGroup.add(burner);
-        }
-      }
-    }
+    buildSinkAndCooktopOnTop({
+      cabGroup,
+      wM,
+      dM,
+      hM,
+      sinkXM: modular.sinkXM,
+      sinkWidthM: modular.sinkWidthM,
+      hasSink: spec.hasSink && modular.sinkPosition !== 'none',
+      showCooktop,
+      cooktopXM,
+      materials,
+    });
   } else {
     const topCap = new THREE.Mesh(
       new THREE.BoxGeometry(wM + 0.008, topTrimHM, dM + 0.006),
@@ -304,224 +964,335 @@ export function buildInteractiveCabinetMesh(options: BuildCabinet3DOptions): {
     cabGroup.add(topCap);
   }
 
-  // 4. Interior Shelves
-  const shelfT = Math.max(0.012, panelTM * 0.8);
-  const shelfDepth = Math.max(0.06, interiorDM - 0.015);
-  for (const shelfY of shelfYMs) {
-    const shelf = new THREE.Mesh(
-      new THREE.BoxGeometry(interiorWM - 0.004, shelfT, shelfDepth),
-      materials.interiorMat
-    );
-    shelf.position.set(0, shelfY, -dM * 0.5 + backBoardT + shelfDepth * 0.5 + 0.005);
-    shelf.receiveShadow = receiveShadow;
-    cabGroup.add(shelf);
-  }
-
-  // 5. Interior Clothes Hanging Rod
-  if (hangingRodYM !== null) {
-    const rodLen = Math.max(0.06, interiorWM - 0.01);
-    const rodMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.012, 0.012, rodLen, 14),
-      materials.metalMat
-    );
-    rodMesh.rotation.z = Math.PI * 0.5;
-    rodMesh.position.set(0, hangingRodYM, 0);
-    cabGroup.add(rodMesh);
-
-    const flangeGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.014, 12);
-    for (const sideSign of [-1, 1]) {
-      const flange = new THREE.Mesh(flangeGeo, materials.metalMat);
-      flange.rotation.z = Math.PI * 0.5;
-      flange.position.set(sideSign * (interiorWM * 0.5 - 0.007), hangingRodYM, 0);
-      cabGroup.add(flange);
+  // 3. Interior & Doors / Drawers: Modular Multi-Bay Mode vs Classic Single-Bay Mode
+  const useModularBays = Boolean(spec.kitchenModules && spec.kitchenModules.length > 0);
+  if (useModularBays) {
+    const bays: KitchenBayLayoutItem[] = modular.bays;
+    const bayW = wM / bays.length;
+    for (let i = 0; i < bays.length; i++) {
+      if (i > 0) {
+        const divX = -wM * 0.5 + bayW * i;
+        const divider = new THREE.Mesh(
+          new THREE.BoxGeometry(panelTM * 0.78, cavHeightM, Math.max(0.06, interiorDM)),
+          materials.interiorMat
+        );
+        divider.position.set(divX, cavBottomYM + cavHeightM * 0.5, carcassCenterZ);
+        divider.receiveShadow = receiveShadow;
+        cabGroup.add(divider);
+      }
+      populateCabinetBay({
+        targetGroup: cabGroup,
+        elementId,
+        elementName,
+        prefix: `bay-${i}`,
+        moduleKind: bays[i].moduleKind,
+        bayCenterXM: bays[i].centerXM,
+        bayWidthM: bays[i].widthM,
+        depthM: dM,
+        panelTM,
+        cavBottomYM,
+        cavTopYM,
+        materials,
+        showWireframe,
+        castShadow,
+        receiveShadow,
+        openPartsMap,
+        parts,
+        interactableMeshes,
+      });
+    }
+  } else {
+    // Classic single-compartment builder (100% preserves legacy part IDs & behavior)
+    if (drawers.length > 0 && layout.upperHeightM > 0.06) {
+      const dividerT = Math.max(0.012, panelTM * 0.8);
+      const divider = new THREE.Mesh(
+        new THREE.BoxGeometry(interiorWM, dividerT, interiorDM),
+        materials.interiorMat
+      );
+      divider.position.set(0, upperBottomYM, carcassCenterZ - 0.005);
+      divider.receiveShadow = receiveShadow;
+      cabGroup.add(divider);
     }
 
-    // Minimalist wire hangers for visual clarity inside wardrobe
-    const hangerOffsets = rodLen >= 0.45 ? [-rodLen * 0.22, rodLen * 0.22] : [0];
-    for (const hx of hangerOffsets) {
-      const hook = new THREE.Mesh(
-        new THREE.BoxGeometry(0.008, 0.045, 0.008),
+    const shelfT = Math.max(0.012, panelTM * 0.8);
+    const shelfDepth = Math.max(0.06, interiorDM - 0.015);
+    for (const shelfY of shelfYMs) {
+      const shelf = new THREE.Mesh(
+        new THREE.BoxGeometry(interiorWM - 0.004, shelfT, shelfDepth),
+        materials.interiorMat
+      );
+      shelf.position.set(0, shelfY, -dM * 0.5 + backBoardT + shelfDepth * 0.5 + 0.005);
+      shelf.receiveShadow = receiveShadow;
+      cabGroup.add(shelf);
+    }
+
+    if (hangingRodYM !== null) {
+      const rodLen = Math.max(0.06, interiorWM - 0.01);
+      const rodMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.012, 0.012, rodLen, 14),
         materials.metalMat
       );
-      hook.position.set(hx, hangingRodYM - 0.022, 0);
-      cabGroup.add(hook);
+      rodMesh.rotation.z = Math.PI * 0.5;
+      rodMesh.position.set(0, hangingRodYM, 0);
+      cabGroup.add(rodMesh);
 
-      const bar = new THREE.Mesh(
-        new THREE.BoxGeometry(0.012, 0.012, Math.min(0.28, interiorDM * 0.65)),
-        materials.metalMat
-      );
-      bar.position.set(hx, hangingRodYM - 0.065, 0);
-      cabGroup.add(bar);
+      const flangeGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.014, 12);
+      for (const sideSign of [-1, 1]) {
+        const flange = new THREE.Mesh(flangeGeo, materials.metalMat);
+        flange.rotation.z = Math.PI * 0.5;
+        flange.position.set(sideSign * (interiorWM * 0.5 - 0.007), hangingRodYM, 0);
+        cabGroup.add(flange);
+      }
+
+      const hangerOffsets = rodLen >= 0.45 ? [-rodLen * 0.22, rodLen * 0.22] : [0];
+      for (const hx of hangerOffsets) {
+        const hook = new THREE.Mesh(
+          new THREE.BoxGeometry(0.008, 0.045, 0.008),
+          materials.metalMat
+        );
+        hook.position.set(hx, hangingRodYM - 0.022, 0);
+        cabGroup.add(hook);
+
+        const bar = new THREE.Mesh(
+          new THREE.BoxGeometry(0.012, 0.012, Math.min(0.28, interiorDM * 0.65)),
+          materials.metalMat
+        );
+        bar.position.set(hx, hangingRodYM - 0.065, 0);
+        cabGroup.add(bar);
+      }
+    }
+
+    const frontZ = dM * 0.5 - panelTM * 0.5;
+    for (const d of drawers) {
+      addSlidingDrawer({
+        targetGroup: cabGroup,
+        elementId,
+        elementName,
+        partId: `drawer-${d.index}`,
+        drawerLabel: `抽屜 #${d.index + 1}`,
+        centerXM: 0,
+        yCenterM: d.yCenterM,
+        frontZ,
+        frontWidthM: Math.max(0.08, wM - 0.016),
+        boxWidthM: Math.max(0.06, interiorWM - 0.02),
+        heightM: d.heightM,
+        boxDepthM: d.boxDepthM,
+        openSlideZM: d.openSlideZM,
+        panelTM,
+        materials,
+        showWireframe,
+        castShadow,
+        receiveShadow,
+        openPartsMap,
+        parts,
+        interactableMeshes,
+      });
+    }
+
+    for (const door of doors) {
+      addHingedDoorLeaf({
+        targetGroup: cabGroup,
+        elementId,
+        elementName,
+        partId: door.partId,
+        doorLabel: door.label,
+        hingeXM: door.hingeXM,
+        centerYM: door.centerYM,
+        frontZ,
+        leafWidthM: door.leafWidthM,
+        leafHeightM: door.leafHeightM,
+        leafCenterOffsetXM: door.leafCenterOffsetXM,
+        handleOffsetXM: door.handleOffsetXM,
+        openAngleRad: door.openAngleRad,
+        panelTM,
+        materials,
+        showWireframe,
+        castShadow,
+        receiveShadow,
+        openPartsMap,
+        parts,
+        interactableMeshes,
+      });
     }
   }
 
-  // 6. Sliding Drawers (interactive)
-  const frontZ = dM * 0.5 - panelTM * 0.5;
-  for (const d of drawers) {
-    const drawerGroup = new THREE.Group();
-    drawerGroup.position.set(0, d.yCenterM, 0);
-
-    const partId = `drawer-${d.index}`;
-    const key = getCabinetPartKey(elementId, partId);
-    const label = `${elementName} · 抽屜 #${d.index + 1}`;
-    const meta: CabinetPartInteractionMeta = {
-      elementId,
-      partId,
-      partType: 'drawer',
-      label,
-    };
-
-    const boxW = Math.max(0.06, interiorWM - 0.02);
-    const boxH = Math.max(0.03, d.heightM * 0.72);
-    const boxD = d.boxDepthM;
-    const boxWallT = 0.012;
-    const boxCenterZ = frontZ - panelTM * 0.5 - boxD * 0.5;
-    const boxYOffset = -d.heightM * 0.1;
-
-    // Drawer box bottom & sides (reveals cavity when pulled out)
-    const dBottom = new THREE.Mesh(
-      new THREE.BoxGeometry(boxW, boxWallT, boxD),
-      materials.interiorMat
+  // 4. L-Shaped Return Wing (extends forward +Z from front edge +dM/2)
+  if (modular.kitchenShape !== 'straight' && modular.cornerWingM >= 0.5) {
+    const wingLenM = modular.cornerWingM;
+    const wingGroup = new THREE.Group();
+    const isLeftWing = modular.kitchenShape === 'l-left';
+    wingGroup.position.set(
+      isLeftWing ? -wM * 0.5 + dM * 0.5 : wM * 0.5 - dM * 0.5,
+      0,
+      dM * 0.5 + wingLenM * 0.5
     );
-    dBottom.position.set(0, boxYOffset - boxH * 0.5 + boxWallT * 0.5, boxCenterZ);
-    drawerGroup.add(dBottom);
+    wingGroup.rotation.y = isLeftWing ? Math.PI * 0.5 : -Math.PI * 0.5;
 
-    const dLeft = new THREE.Mesh(
-      new THREE.BoxGeometry(boxWallT, boxH, boxD),
-      materials.interiorMat
-    );
-    dLeft.position.set(-boxW * 0.5 + boxWallT * 0.5, boxYOffset, boxCenterZ);
-    drawerGroup.add(dLeft);
-
-    const dRight = new THREE.Mesh(
-      new THREE.BoxGeometry(boxWallT, boxH, boxD),
-      materials.interiorMat
-    );
-    dRight.position.set(boxW * 0.5 - boxWallT * 0.5, boxYOffset, boxCenterZ);
-    drawerGroup.add(dRight);
-
-    const dBack = new THREE.Mesh(
-      new THREE.BoxGeometry(boxW - boxWallT * 2, boxH, boxWallT),
-      materials.interiorMat
-    );
-    dBack.position.set(0, boxYOffset, boxCenterZ - boxD * 0.5 + boxWallT * 0.5);
-    drawerGroup.add(dBack);
-
-    // Drawer front panel
-    const frontW = Math.max(0.08, wM - 0.016);
-    const dFront = new THREE.Mesh(
-      new THREE.BoxGeometry(frontW, d.heightM, panelTM),
-      materials.doorMat
-    );
-    dFront.position.set(0, 0, frontZ);
-    dFront.castShadow = castShadow;
-    dFront.receiveShadow = receiveShadow;
-    dFront.userData.cabinetInteract = meta;
-    drawerGroup.add(dFront);
-    interactableMeshes.push(dFront);
-
-    // Drawer pull bar
-    const pullBar = new THREE.Mesh(
-      new THREE.BoxGeometry(Math.min(0.18, frontW * 0.36), 0.014, 0.022),
-      materials.metalMat
-    );
-    pullBar.position.set(0, 0, frontZ + panelTM * 0.5 + 0.011);
-    pullBar.userData.cabinetInteract = meta;
-    drawerGroup.add(pullBar);
-    interactableMeshes.push(pullBar);
-
-    if (showWireframe) {
-      const outline = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(frontW, d.heightM, panelTM), 20),
-        materials.edgeLineMat
+    if (plinthHM > 0.005) {
+      const wingPlinth = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(0.08, wingLenM - 0.015), plinthHM, Math.max(0.06, dM - 0.045)),
+        materials.plinthMat
       );
-      outline.position.copy(dFront.position);
-      drawerGroup.add(outline);
+      wingPlinth.position.set(0, plinthHM * 0.5, -0.018);
+      wingPlinth.castShadow = castShadow;
+      wingPlinth.receiveShadow = receiveShadow;
+      wingGroup.add(wingPlinth);
     }
 
-    const handle: CabinetInteractivePartHandle = {
-      elementId,
-      partId,
-      key,
-      partType: 'drawer',
-      label,
-      drawerGroup,
-      closedZ: 0,
-      openZ: d.openSlideZM,
-      currentProgress: openPartsMap[key] ? 1 : 0,
-    };
-    applyCabinetPartProgress(handle, handle.currentProgress);
-    parts.push(handle);
-    cabGroup.add(drawerGroup);
+    const wingBottom = new THREE.Mesh(
+      new THREE.BoxGeometry(wingLenM, panelTM, carcassDepth),
+      materials.bodyMat
+    );
+    wingBottom.position.set(0, plinthHM + panelTM * 0.5, carcassCenterZ);
+    wingBottom.castShadow = castShadow;
+    wingBottom.receiveShadow = receiveShadow;
+    wingGroup.add(wingBottom);
+
+    const wingLeftSide = new THREE.Mesh(
+      new THREE.BoxGeometry(panelTM, cavHeightM, carcassDepth),
+      materials.bodyMat
+    );
+    wingLeftSide.position.set(-wingLenM * 0.5 + panelTM * 0.5, cavBottomYM + cavHeightM * 0.5, carcassCenterZ);
+    wingGroup.add(wingLeftSide);
+
+    const wingRightSide = new THREE.Mesh(
+      new THREE.BoxGeometry(panelTM, cavHeightM, carcassDepth),
+      materials.bodyMat
+    );
+    wingRightSide.position.set(wingLenM * 0.5 - panelTM * 0.5, cavBottomYM + cavHeightM * 0.5, carcassCenterZ);
+    wingGroup.add(wingRightSide);
+
+    const wingBack = new THREE.Mesh(
+      new THREE.BoxGeometry(Math.max(0.08, wingLenM - panelTM * 2), cavHeightM, backBoardT),
+      materials.interiorMat
+    );
+    wingBack.position.set(0, cavBottomYM + cavHeightM * 0.5, -dM * 0.5 + backBoardT * 0.5);
+    wingGroup.add(wingBack);
+
+    const wingTop = new THREE.Mesh(
+      new THREE.BoxGeometry(wingLenM + 0.008, topTrimHM, dM + 0.012),
+      isCounterStyle ? materials.countertopMat : materials.doorMat
+    );
+    wingTop.position.set(0, cavTopYM + topTrimHM * 0.5, 0);
+    wingTop.castShadow = castShadow;
+    wingTop.receiveShadow = receiveShadow;
+    wingGroup.add(wingTop);
+
+    if (isCounterStyle) {
+      const wingSplash = new THREE.Mesh(
+        new THREE.BoxGeometry(wingLenM + 0.008, 0.055, 0.02),
+        materials.countertopMat
+      );
+      wingSplash.position.set(0, hM + 0.055 * 0.5, -dM * 0.5 + 0.006);
+      wingGroup.add(wingSplash);
+    }
+
+    const wingBayCount = modular.wingBays.length;
+    for (let i = 0; i < wingBayCount; i++) {
+      if (i > 0) {
+        const divX = -wingLenM * 0.5 + (wingLenM / wingBayCount) * i;
+        const divMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(panelTM * 0.78, cavHeightM, Math.max(0.06, interiorDM)),
+          materials.interiorMat
+        );
+        divMesh.position.set(divX, cavBottomYM + cavHeightM * 0.5, carcassCenterZ);
+        wingGroup.add(divMesh);
+      }
+      populateCabinetBay({
+        targetGroup: wingGroup,
+        elementId,
+        elementName,
+        prefix: `wing-bay-${i}`,
+        moduleKind: modular.wingBays[i].moduleKind,
+        bayCenterXM: modular.wingBays[i].centerXM,
+        bayWidthM: modular.wingBays[i].widthM,
+        depthM: dM,
+        panelTM,
+        cavBottomYM,
+        cavTopYM,
+        materials,
+        showWireframe,
+        castShadow,
+        receiveShadow,
+        openPartsMap,
+        parts,
+        interactableMeshes,
+      });
+    }
+
+    if (showWireframe) {
+      const wingOutline = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(wingLenM, hM, dM), 20),
+        materials.edgeLineMat
+      );
+      wingOutline.position.set(0, hM * 0.5, 0);
+      wingGroup.add(wingOutline);
+    }
+
+    cabGroup.add(wingGroup);
   }
 
-  // 7. Hinged Doors (interactive)
-  for (const door of doors) {
-    const pivot = new THREE.Group();
-    pivot.position.set(door.hingeXM, door.centerYM, frontZ);
-
-    const key = getCabinetPartKey(elementId, door.partId);
-    const label = `${elementName} · ${door.label}`;
-    const meta: CabinetPartInteractionMeta = {
+  // 5. Integrated Upper Wall Cabinet Combo (above counter)
+  if (modular.upper.enabled) {
+    const upperGroup = new THREE.Group();
+    upperGroup.position.set(
+      0,
+      modular.upper.elevationM,
+      -dM * 0.5 + modular.upper.depthM * 0.5
+    );
+    buildUpperWallCabinetRun({
+      targetGroup: upperGroup,
       elementId,
-      partId: door.partId,
-      partType: 'door',
-      label,
-    };
+      elementName,
+      prefix: 'upper-bay',
+      runWidthM: wM,
+      depthM: modular.upper.depthM,
+      heightM: modular.upper.heightM,
+      bayCount: modular.upper.bayCount,
+      doorMode: modular.upper.doorMode,
+      materials,
+      showWireframe,
+      castShadow,
+      receiveShadow,
+      openPartsMap,
+      parts,
+      interactableMeshes,
+    });
+    cabGroup.add(upperGroup);
 
-    const doorPanel = new THREE.Mesh(
-      new THREE.BoxGeometry(door.leafWidthM, door.leafHeightM, panelTM),
-      materials.doorMat
-    );
-    doorPanel.position.set(door.leafCenterOffsetXM, 0, 0);
-    doorPanel.castShadow = castShadow;
-    doorPanel.receiveShadow = receiveShadow;
-    doorPanel.userData.cabinetInteract = meta;
-    pivot.add(doorPanel);
-    interactableMeshes.push(doorPanel);
-
-    const handleH = Math.min(0.22, door.leafHeightM * 0.28);
-    const doorHandle = new THREE.Mesh(
-      new THREE.BoxGeometry(0.014, handleH, 0.022),
-      materials.metalMat
-    );
-    const handleYOffset =
-      door.leafHeightM > 0.65 ? -door.leafHeightM * 0.06 : 0;
-    doorHandle.position.set(
-      door.leafCenterOffsetXM + door.handleOffsetXM,
-      handleYOffset,
-      panelTM * 0.5 + 0.011
-    );
-    doorHandle.userData.cabinetInteract = meta;
-    pivot.add(doorHandle);
-    interactableMeshes.push(doorHandle);
-
-    if (showWireframe) {
-      const outline = new THREE.LineSegments(
-        new THREE.EdgesGeometry(
-          new THREE.BoxGeometry(door.leafWidthM, door.leafHeightM, panelTM),
-          20
-        ),
-        materials.edgeLineMat
+    if (modular.kitchenShape !== 'straight' && modular.cornerWingM >= 0.5) {
+      const isLeftWing = modular.kitchenShape === 'l-left';
+      const uDepth = modular.upper.depthM;
+      const wingUpperLenM = Math.max(0.45, modular.cornerWingM + dM - uDepth);
+      const wingUpperGroup = new THREE.Group();
+      const wingCenterZ = -dM * 0.5 + uDepth + wingUpperLenM * 0.5;
+      wingUpperGroup.position.set(
+        isLeftWing ? -wM * 0.5 + uDepth * 0.5 : wM * 0.5 - uDepth * 0.5,
+        modular.upper.elevationM,
+        wingCenterZ
       );
-      outline.position.copy(doorPanel.position);
-      pivot.add(outline);
-    }
+      wingUpperGroup.rotation.y = isLeftWing ? Math.PI * 0.5 : -Math.PI * 0.5;
 
-    const handle: CabinetInteractivePartHandle = {
-      elementId,
-      partId: door.partId,
-      key,
-      partType: 'door',
-      label,
-      pivot,
-      closedAngleRad: door.closedAngleRad,
-      openAngleRad: door.openAngleRad,
-      currentProgress: openPartsMap[key] ? 1 : 0,
-    };
-    applyCabinetPartProgress(handle, handle.currentProgress);
-    parts.push(handle);
-    cabGroup.add(pivot);
+      buildUpperWallCabinetRun({
+        targetGroup: wingUpperGroup,
+        elementId,
+        elementName,
+        prefix: 'upper-wing',
+        runWidthM: wingUpperLenM,
+        depthM: uDepth,
+        heightM: modular.upper.heightM,
+        bayCount: modular.upper.wingBayCount,
+        doorMode: modular.upper.doorMode,
+        materials,
+        showWireframe,
+        castShadow,
+        receiveShadow,
+        openPartsMap,
+        parts,
+        interactableMeshes,
+      });
+      cabGroup.add(wingUpperGroup);
+    }
   }
 
   if (showWireframe) {

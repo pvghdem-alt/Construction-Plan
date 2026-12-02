@@ -79,12 +79,33 @@ export type CabinetBaseKind = 'cabinet' | 'wall_cabinet' | 'kitchen_counter';
 
 export type CabinetDoorMode = 'none' | 'single-left' | 'single-right' | 'double';
 
+export type KitchenCounterShape = 'straight' | 'l-left' | 'l-right';
+
+export type KitchenSinkPosition = 'none' | 'left' | 'center' | 'right';
+
+export type KitchenModuleKind =
+  | 'drawers'
+  | 'double-door'
+  | 'single-left'
+  | 'single-right'
+  | 'corner'
+  | 'open';
+
 export interface CabinetSpec {
   drawerCount: number;
   doorMode: CabinetDoorMode;
   shelfCount: number;
   hasHangingRod: boolean;
   hasSink: boolean;
+  sinkPosition?: KitchenSinkPosition;
+  kitchenShape?: KitchenCounterShape;
+  cornerWingCm?: number;
+  kitchenModules?: KitchenModuleKind[];
+  hasUpperCabinets?: boolean;
+  upperDoorMode?: CabinetDoorMode;
+  upperHeightCm?: number;
+  upperDepthCm?: number;
+  upperElevationCm?: number;
 }
 
 export interface CustomCabinetTemplate {

@@ -4,6 +4,7 @@ import type {
   SolvedElementPlacement,
   SolvedFloorplan,
 } from '../types/floorplan';
+import { isCabinetSpecInteractable } from './cabinetDesigner';
 
 export interface WallColliderRect {
   id: string;
@@ -421,7 +422,7 @@ export function findNearestSpaceInteractable(
       el.kind === 'kitchen_counter';
 
     if (isCabinet && el.cabinetSpec) {
-      if (el.cabinetSpec.doorMode === 'none' && el.cabinetSpec.drawerCount <= 0) {
+      if (!isCabinetSpecInteractable(el.cabinetSpec)) {
         continue;
       }
     }

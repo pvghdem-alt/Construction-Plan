@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   buildStarterCabinetPresets,
   computeCabinetCompartmentLayout,
+  computeKitchenModularLayout,
   createElementFromCabinetTemplate,
   formatCabinetSpecSummary,
   getDefaultCabinetSpec,
+  isCabinetSpecInteractable,
   mergeCustomCabinetLibraries,
   resolveCabinetSpecForElement,
   sanitizeCabinetSpec,
@@ -275,4 +277,125 @@ test('mergeCustomCabinetLibraries & sanitizeSharedProject preserve cabinet templ
   assert.equal(sanitizedProj.elements[0].cabinetSpec?.drawerCount, 3);
   assert.equal(sanitizedProj.elements[0].cabinetSpec?.doorMode, 'single-right');
   assert.equal(sanitizedProj.elements[0].cabinetSpec?.hasHangingRod, true);
+});
+
+test('sanitizeCabinetSpec handles modular kitchen counter fields, bounds, and zero-undefined keys', () => {
+  const sanitized = sanitizeCabinetSpec(
+    {
+      drawerCount: 1,
+      doorMode: 'double',
+      shelfCount: 1,
+      hasHangingRod: false,
+      hasSink: false,
+      sinkPosition: 'right',
+      kitchenShape: 'l-left',
+      cornerWingCm: 999,
+      kitchenModules: ['corner', 'drawers', 'invalid-mod', 'single-left', 'double-door', 'open', 'single-right', 'drawers'],
+      hasUpperCabinets: true,
+      upperDoorMode: 'single-right',
+      upperHeightCm: 20,
+      upperDepthCm: 99,
+      upperElevationCm: 500,
+    },
+    'kitchen_counter',
+    240
+  );
+
+  assert.equal(sanitized.sinkPosition, 'right');
+  assert.equal(sanitized.hasSink, true, 'sinkPosition=right sets hasSink=true');
+  assert.equal(sanitized.kitchenShape, 'l-left');
+  assert.equal(sanitized.cornerWingCm, 320, 'cornerWingCm clamps to max 320');
+  assert.deepEqual(sanitized.kitchenModules, ['corner', 'drawers', 'single-left', 'double-door', 'open', 'single-right']);
+  assert.equal(sanitized.hasUpperCabinets, true);
+  assert.equal(sanitized.upperDoorMode, 'single-right');
+  assert.equal(sanitized.upperHeightCm, 35);
+  assert.equal(sanitized.upperDepthCm, 55);
+  assert.equal(sanitized.upperElevationCm, 240);
+
+  const plainCab = sanitizeCabinetSpec(
+    { drawerCount: 0, doorMode: 'none', shelfCount: 2, hasHangingRod: false, hasSink: false },
+    'cabinet',
+    80
+  );
+  for (const [, val] of Object.entries(plainCab)) {
+    assert.notEqual(val, undefined, 'Firestore payload must never contain undefined values');
+  }
+  assert.equal(isCabinetSpecInteractable(plainCab), false);
+  assert.equal(isCabinetSpecInteractable(sanitized), true);
+
+  const summary = formatCabinetSpecSummary(sanitized);
+  assert.ok(summary.includes('轉角 L 型 (左轉)'));
+  assert.ok(summary.includes('右側水櫃'));
+  assert.ok(summary.includes('含吊櫃組合'));
+});
+
+test('computeKitchenModularLayout computes multi-bay subdivisions, L-wing, sink offset, and upper cabinets', () => {
+  const layout = computeKitchenModularLayout({
+    widthCm: 240,
+    depthCm: 65,
+    heightCm: 85,
+    baseKind: 'kitchen_counter',
+    spec: {
+      drawerCount: 1,
+      doorMode: 'double',
+      shelfCount: 1,
+      hasHangingRod: false,
+      hasSink: true,
+      sinkPosition: 'left',
+      kitchenShape: 'l-left',
+      cornerWingCm: 180,
+      kitchenModules: ['corner', 'double-door', 'drawers', 'single-right'],
+      hasUpperCabinets: true,
+      upperDoorMode: 'double',
+      upperHeightCm: 75,
+      upperDepthCm: 35,
+      upperElevationCm: 145,
+    },
+  });
+
+  assert.equal(layout.isModular, true);
+  assert.equal(layout.kitchenShape, 'l-left');
+  assert.equal(layout.bays.length, 4);
+  assert.equal(layout.bays[0].isCornerZone, true);
+  assert.ok(Math.abs(layout.bays[0].widthM - 0.6) < 1e-6);
+  assert.equal(layout.wingBays.length, 3);
+  assert.equal(layout.sinkPosition, 'left');
+  assert.ok(layout.sinkXM < 0, 'sinkPosition=left places sink on negative X side');
+  assert.ok(
+    layout.sinkXM - layout.sinkWidthM * 0.5 >= -1.2 + 0.65 - 0.05,
+    'L-left corner clearance keeps sink clear of corner return depth'
+  );
+  assert.equal(layout.upper.enabled, true);
+  assert.equal(layout.upper.bayCount, 4);
+  assert.ok(layout.upper.wingBayCount >= 2);
+});
+
+test('kitchen starter presets spawn and roundtrip through sanitizeSharedProject', () => {
+  const presets = buildStarterCabinetPresets();
+  const lKitchen = presets.find((p) => p.id === 'preset-kitchen-l-corner');
+  assert.ok(lKitchen, 'Expected L-corner kitchen preset in starter library');
+  assert.equal(lKitchen.baseKind, 'kitchen_counter');
+  assert.equal(lKitchen.cabinetSpec.kitchenShape, 'l-right');
+  assert.equal(lKitchen.cabinetSpec.hasUpperCabinets, true);
+
+  const solved = solveFloorplan(ATTACHED_SKETCH_PRESET);
+  const spawned = createElementFromCabinetTemplate(lKitchen, ATTACHED_SKETCH_PRESET, solved, {
+    selectedEdgeId: ATTACHED_SKETCH_PRESET.edges[0].id,
+  });
+  assert.ok(spawned);
+  assert.equal(spawned.cabinetSpec?.kitchenShape, 'l-right');
+  assert.equal(spawned.cabinetSpec?.sinkPosition, lKitchen.cabinetSpec.sinkPosition);
+
+  const roundtrip = sanitizeSharedProject({
+    ...ATTACHED_SKETCH_PRESET,
+    elements: [spawned],
+  });
+  assert.ok(roundtrip);
+  assert.equal(roundtrip.elements[0].cabinetSpec?.kitchenShape, 'l-right');
+  assert.deepEqual(
+    roundtrip.elements[0].cabinetSpec?.kitchenModules,
+    lKitchen.cabinetSpec.kitchenModules
+  );
+  assert.equal(roundtrip.elements[0].cabinetSpec?.hasUpperCabinets, true);
+  assert.equal(roundtrip.elements[0].cabinetSpec?.cornerWingCm, lKitchen.cabinetSpec.cornerWingCm);
 });

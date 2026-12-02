@@ -35,6 +35,7 @@ import {
   LayoutGrid,
   Disc,
   Wrench,
+  PanelLeftClose,
 } from 'lucide-react';
 import { isLightingElementKind } from '../utils/firstPersonNavigation';
 import {
@@ -100,6 +101,7 @@ interface ParameterSidebarProps {
   customCabinets?: CustomCabinetTemplate[];
   onAddCustomCabinet?: (template: CustomCabinetTemplate) => void;
   onOpenCabinetDesigner?: (editElement?: FloorplanElement | null) => void;
+  onCollapseSidebar?: () => void;
 }
 
 const ANGLE_QUICK_OPTIONS = [
@@ -127,6 +129,7 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
   customCabinets = [],
   onAddCustomCabinet,
   onOpenCabinetDesigner,
+  onCollapseSidebar,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeTab, setActiveTab] = useState<'edges' | 'elements'>('edges');
@@ -450,7 +453,22 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
       {/* Section 1: Sketch Upload & AI Recognition */}
       <div className="p-4 border-b border-slate-200 space-y-3">
         <div className="space-y-2">
-          <h2 className="text-sm font-semibold text-slate-900">1. 手寫草圖上傳與 AI 辨識</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">1. 手寫草圖上傳與 AI 辨識</h2>
+            {onCollapseSidebar && (
+              <button
+                type="button"
+                onClick={onCollapseSidebar}
+                data-testid="sidebar-collapse-btn"
+                aria-label="收合左側欄"
+                title="收合左側欄以擴大畫布區域"
+                className="hidden lg:inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 transition-colors whitespace-nowrap shrink-0"
+              >
+                <PanelLeftClose className="w-3.5 h-3.5" />
+                <span>收合</span>
+              </button>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Lock, DoorOpen, Box, Scissors, Ruler } from 'lucide-react';
+import { Lock, DoorOpen, Box, Scissors, Ruler, PanelLeftClose } from 'lucide-react';
 import type { FloorplanProject, SolvedFloorplan } from '../types/floorplan';
 import { formatDimension, getDoorSwingLabel } from '../utils/floorplanGeometry';
 
@@ -12,6 +12,7 @@ interface ReadOnlySummarySidebarProps {
   onSelectEdge: (id: string | null) => void;
   onSelectElement: (id: string | null) => void;
   onViewSection: (sectionId: string) => void;
+  onCollapseSidebar?: () => void;
 }
 
 export const ReadOnlySummarySidebar: React.FC<ReadOnlySummarySidebarProps> = ({
@@ -23,6 +24,7 @@ export const ReadOnlySummarySidebar: React.FC<ReadOnlySummarySidebarProps> = ({
   onSelectEdge,
   onSelectElement,
   onViewSection,
+  onCollapseSidebar,
 }) => {
   return (
     <aside
@@ -30,9 +32,24 @@ export const ReadOnlySummarySidebar: React.FC<ReadOnlySummarySidebarProps> = ({
       className="w-full lg:w-[340px] xl:w-[360px] shrink-0 bg-white border-r border-slate-200 flex flex-col h-full overflow-hidden"
     >
       <div className="px-4 py-3 border-b border-slate-200 bg-amber-50/70">
-        <div className="flex items-center gap-2 text-amber-900">
-          <Lock className="w-4 h-4 text-amber-700 shrink-0" />
-          <span className="text-xs font-bold">唯讀分享檢視模式</span>
+        <div className="flex items-center justify-between gap-2 text-amber-900">
+          <div className="flex items-center gap-2 min-w-0">
+            <Lock className="w-4 h-4 text-amber-700 shrink-0" />
+            <span className="text-xs font-bold">唯讀分享檢視模式</span>
+          </div>
+          {onCollapseSidebar && (
+            <button
+              type="button"
+              onClick={onCollapseSidebar}
+              data-testid="sidebar-collapse-btn"
+              aria-label="收合左側欄"
+              title="收合左側欄以擴大畫布區域"
+              className="hidden lg:inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium text-amber-900 hover:bg-amber-100 border border-amber-300/80 transition-colors whitespace-nowrap shrink-0"
+            >
+              <PanelLeftClose className="w-3.5 h-3.5" />
+              <span>收合</span>
+            </button>
+          )}
         </div>
         <p className="text-[11px] text-amber-800 mt-1 leading-relaxed">
           此連結為第三方唯讀瀏覽版本，可點選牆壁、門窗與家具查看尺寸或切換 2D / 3D / 立面圖，無法編輯圖稿。

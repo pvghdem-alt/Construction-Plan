@@ -16,6 +16,8 @@ import {
   Lock,
   Receipt,
   PackagePlus,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
@@ -200,6 +202,7 @@ export default function App() {
 
   const [viewMode, setViewMode] = useState<ViewMode>('2d');
   const [mobilePanel, setMobilePanel] = useState<'editor' | 'canvas'>('canvas');
+  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState<boolean>(false);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(
@@ -1378,9 +1381,16 @@ export default function App() {
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
         {/* Left Sidebar: Editable Parameter Panel or Read-Only Summary */}
         <div
+          data-testid="left-sidebar-wrapper"
           className={`${
-            mobilePanel === 'editor' ? 'flex' : 'hidden'
-          } lg:flex flex-1 lg:flex-none min-h-0`}
+            mobilePanel === 'editor'
+              ? leftSidebarCollapsed
+                ? 'flex lg:hidden'
+                : 'flex'
+              : leftSidebarCollapsed
+                ? 'hidden'
+                : 'hidden lg:flex'
+          } flex-1 lg:flex-none min-h-0`}
         >
           {isReadOnly ? (
             <ReadOnlySummarySidebar
@@ -1392,6 +1402,7 @@ export default function App() {
               onSelectEdge={setSelectedEdgeId}
               onSelectElement={setSelectedElementId}
               onViewSection={handleViewSectionElevation}
+              onCollapseSidebar={() => setLeftSidebarCollapsed(true)}
             />
           ) : (
             <ParameterSidebar
@@ -1411,6 +1422,7 @@ export default function App() {
               customCabinets={customCabinets}
               onAddCustomCabinet={handleInsertCustomCabinet}
               onOpenCabinetDesigner={handleOpenCabinetDesigner}
+              onCollapseSidebar={() => setLeftSidebarCollapsed(true)}
             />
           )}
         </div>
@@ -1422,8 +1434,33 @@ export default function App() {
           } lg:flex flex-1 min-w-0 min-h-0 flex-col bg-slate-100`}
         >
           {/* Workspace Mode, History, Wall Area & Export Toolbar */}
-          <div className="h-12 shrink-0 bg-white border-b border-slate-200 px-3 lg:px-4 flex items-center justify-between gap-2">
+          <div className="h-12 shrink-0 bg-white border-b border-slate-200 px-3 lg:px-4 flex items-center justify-between gap-2 overflow-x-auto">
             <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                data-testid="toggle-left-sidebar-btn"
+                aria-expanded={!leftSidebarCollapsed}
+                aria-label={leftSidebarCollapsed ? '展開左側欄' : '收合左側欄'}
+                title={leftSidebarCollapsed ? '展開左側參數與元件欄' : '收合左側欄以擴大工作畫布'}
+                onClick={() => setLeftSidebarCollapsed((prev) => !prev)}
+                className={`hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                  leftSidebarCollapsed
+                    ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {leftSidebarCollapsed ? (
+                  <>
+                    <PanelLeftOpen className="w-3.5 h-3.5" />
+                    <span>展開側欄</span>
+                  </>
+                ) : (
+                  <>
+                    <PanelLeftClose className="w-3.5 h-3.5" />
+                    <span>收合</span>
+                  </>
+                )}
+              </button>
               <div
                 role="tablist"
                 aria-label="檢視模式切換"
@@ -1434,7 +1471,7 @@ export default function App() {
                   role="tab"
                   aria-selected={viewMode === '2d'}
                   onClick={() => setViewMode('2d')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     viewMode === '2d'
                       ? 'bg-white text-blue-700 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -1448,7 +1485,7 @@ export default function App() {
                   role="tab"
                   aria-selected={viewMode === '3d'}
                   onClick={() => setViewMode('3d')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     viewMode === '3d'
                       ? 'bg-white text-blue-700 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -1462,7 +1499,7 @@ export default function App() {
                   role="tab"
                   aria-selected={viewMode === 'split'}
                   onClick={() => setViewMode('split')}
-                  className={`hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     viewMode === 'split'
                       ? 'bg-white text-blue-700 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -1476,7 +1513,7 @@ export default function App() {
                   role="tab"
                   aria-selected={viewMode === 'elevation'}
                   onClick={() => setViewMode('elevation')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     viewMode === 'elevation'
                       ? 'bg-white text-rose-700 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -1495,7 +1532,7 @@ export default function App() {
                   role="tab"
                   aria-selected={viewMode === 'quote'}
                   onClick={() => setViewMode('quote')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     viewMode === 'quote'
                       ? 'bg-white text-emerald-700 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -1515,7 +1552,7 @@ export default function App() {
                     role="tab"
                     aria-selected={viewMode === 'cabinet'}
                     onClick={() => setViewMode('cabinet')}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                       viewMode === 'cabinet'
                         ? 'bg-white text-amber-700 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1539,10 +1576,10 @@ export default function App() {
                     onClick={handleUndo}
                     aria-label="復原上一步"
                     title="復原上一步 (Ctrl+Z)"
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                    className="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                   >
                     <Undo2 className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">上一步</span>
+                    <span className="hidden 2xl:inline">上一步</span>
                   </button>
                   <button
                     type="button"
@@ -1550,10 +1587,10 @@ export default function App() {
                     onClick={handleRedo}
                     aria-label="重做下一步"
                     title="重做下一步 (Ctrl+Y / Ctrl+Shift+Z)"
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
+                    className="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                   >
                     <Redo2 className="w-3.5 h-3.5" />
-                    <span className="hidden md:inline">下一步</span>
+                    <span className="hidden 2xl:inline">下一步</span>
                   </button>
                 </div>
               )}
