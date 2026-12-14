@@ -62,6 +62,7 @@ import { ParameterSidebar } from './components/ParameterSidebar';
 import { QuotationSheetView } from './components/QuotationSheetView';
 import { ReadOnlySummarySidebar } from './components/ReadOnlySummarySidebar';
 import { ShareModal } from './components/ShareModal';
+import { SketchUpExportModal } from './components/SketchUpExportModal';
 import { WallAreaModal } from './components/WallAreaModal';
 import {
   deleteCloudCustomCabinet,
@@ -215,6 +216,7 @@ export default function App() {
   const [actionToast, setActionToast] = useState<string | null>(null);
   const [editingElementId, setEditingElementId] = useState<string | null>(null);
   const [wallAreaModalOpen, setWallAreaModalOpen] = useState(false);
+  const [sketchupModalOpen, setSketchupModalOpen] = useState(false);
   const [interiorWallFaces, setInteriorWallFaces] = useState<1 | 2>(2);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
@@ -1316,6 +1318,18 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setSketchupModalOpen(true)}
+              data-testid="open-sketchup-export-btn"
+              aria-label="匯出 SketchUp 3D 模型"
+              title="匯出 COLLADA (.dae) / GLB / OBJ / STL 檔案讓 SketchUp 開啟編輯"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Box className="w-3.5 h-3.5" />
+              <span>匯出 SketchUp</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleExportPdf}
               disabled={isExportingPdf}
               aria-label="匯出完整圖面 PDF"
@@ -1880,6 +1894,15 @@ export default function App() {
           setSelectedEdgeId(wallId);
           setSelectedElementId(null);
         }}
+      />
+
+      <SketchUpExportModal
+        isOpen={sketchupModalOpen}
+        onClose={() => setSketchupModalOpen(false)}
+        project={project}
+        solved={solved}
+        placements={visiblePlacements}
+        onExportSuccess={showToast}
       />
     </div>
     </ErrorBoundary>

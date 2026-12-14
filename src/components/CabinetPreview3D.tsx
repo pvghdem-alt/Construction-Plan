@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { DoorOpen, Eye, RotateCcw } from 'lucide-react';
+import { DoorOpen, Download, Eye, RotateCcw } from 'lucide-react';
 import type { CabinetBaseKind, CabinetSpec } from '../types/floorplan';
 import {
   applyCabinetPartProgress,
@@ -12,6 +12,12 @@ import {
 } from '../utils/cabinet3DBuilder';
 import { isCabinetSpecInteractable, sanitizeCabinetSpec } from '../utils/cabinetDesigner';
 import { ELEMENT_KIND_DEFAULTS, sanitizeHexColor } from '../utils/floorplanGeometry';
+import {
+  buildExportableCabinetGroup,
+  exportObjectForSketchUp,
+  triggerBrowserFileDownload,
+} from '../utils/sketchupExporter';
+import { disposeGroupContents } from '../utils/threeSceneBuilder';
 
 interface CabinetPreview3DProps {
   name: string;
@@ -520,6 +526,28 @@ export const CabinetPreview3D: React.FC<CabinetPreview3DProps> = ({
     requestRenderRef.current();
   };
 
+  const handleExportSkp = async () => {
+    const group = buildExportableCabinetGroup({
+      name: name || 'CustomCabinet',
+      baseKind,
+      widthCm,
+      depthCm,
+      heightCm,
+      color,
+      spec: normalizedSpec,
+    });
+    try {
+      const result = await exportObjectForSketchUp(group, name || 'cabinet', {
+        format: 'skp',
+        unit: 'meter',
+      });
+      triggerBrowserFileDownload(result.content, result.filename, result.mimeType);
+      setLastInteractedLabel(`已匯出 ${result.filename}（可於 SketchUp 開啟）`);
+    } finally {
+      disposeGroupContents(group);
+    }
+  };
+
   const hasInteractableParts = isCabinetSpecInteractable(normalizedSpec);
 
   return (
@@ -591,6 +619,17 @@ export const CabinetPreview3D: React.FC<CabinetPreview3DProps> = ({
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span>重設視角</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleExportSkp}
+          data-testid="cabinet-export-skp-btn"
+          aria-label="匯出單體 SketchUp (.skp)"
+          title="匯出此櫃體為 SketchUp 網頁版／桌面版可直接開啟的原生 .skp 檔案"
+          className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 shadow-xs transition-colors whitespace-nowrap shrink-0"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>匯出 .skp</span>
         </button>
       </div>
 

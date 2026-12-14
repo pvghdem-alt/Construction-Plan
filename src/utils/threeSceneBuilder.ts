@@ -390,6 +390,7 @@ export function buildRoomSceneGroup(
       side: THREE.DoubleSide,
     });
     const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    floorMesh.name = '地板';
     floorMesh.rotation.x = -Math.PI / 2;
     floorMesh.position.y = 0.0;
     floorMesh.receiveShadow = !isSoftwareGl;
@@ -406,6 +407,7 @@ export function buildRoomSceneGroup(
       depthWrite: solidCeiling,
     });
     const ceilMesh = new THREE.Mesh(ceilGeo, ceilMat);
+    ceilMesh.name = '天花板';
     ceilMesh.rotation.x = -Math.PI / 2;
     ceilMesh.position.y = ceilingM + 0.004;
     roomGroup.add(ceilMesh);
@@ -437,6 +439,7 @@ export function buildRoomSceneGroup(
   }
 
   const addWallSegmentBox = (
+    targetGroup: THREE.Group,
     se: SolvedWallSegment,
     segStartM: number,
     segEndM: number,
@@ -450,6 +453,7 @@ export function buildRoomSceneGroup(
 
     const geo = new THREE.BoxGeometry(lenM, hM, wallThickM);
     const mesh = new THREE.Mesh(geo, isSelected ? selectedWallMat : wallMat);
+    mesh.name = se.label;
 
     const midDistM = (segStartM + segEndM) * 0.5;
     const normalShiftM = se.isInterior ? 0 : wallThickM * 0.5;
@@ -467,7 +471,7 @@ export function buildRoomSceneGroup(
     mesh.castShadow = !isSoftwareGl && !wallTransparent;
     mesh.receiveShadow = !isSoftwareGl;
     if (wallTransparent) mesh.renderOrder = 2;
-    roomGroup.add(mesh);
+    targetGroup.add(mesh);
 
     if (showWireframe) {
       const edgesGeo = new THREE.EdgesGeometry(geo, 20);
@@ -475,7 +479,7 @@ export function buildRoomSceneGroup(
       line.position.copy(mesh.position);
       line.rotation.copy(mesh.rotation);
       if (wallTransparent) line.renderOrder = 2;
-      roomGroup.add(line);
+      targetGroup.add(line);
     }
   };
 
@@ -488,21 +492,27 @@ export function buildRoomSceneGroup(
       (a, b) => a.startM - b.startM
     );
 
+    const wallGroup = new THREE.Group();
+    wallGroup.name = `${se.isInterior ? '隔間牆' : '外牆'}_${se.label}`;
+
     let cursor = 0;
     for (const op of openings) {
       if (op.startM > cursor + 0.01) {
-        addWallSegmentBox(se, cursor, op.startM, 0, ceilingM, isSelected);
+        addWallSegmentBox(wallGroup, se, cursor, op.startM, 0, ceilingM, isSelected);
       }
       if (op.elevM > 0.02) {
-        addWallSegmentBox(se, op.startM, op.endM, 0, op.elevM, isSelected);
+        addWallSegmentBox(wallGroup, se, op.startM, op.endM, 0, op.elevM, isSelected);
       }
       if (op.topM < ceilingM - 0.02) {
-        addWallSegmentBox(se, op.startM, op.endM, op.topM, ceilingM, isSelected);
+        addWallSegmentBox(wallGroup, se, op.startM, op.endM, op.topM, ceilingM, isSelected);
       }
       cursor = Math.max(cursor, op.endM);
     }
     if (cursor < wallLenM - 0.01) {
-      addWallSegmentBox(se, cursor, wallLenM, 0, ceilingM, isSelected);
+      addWallSegmentBox(wallGroup, se, cursor, wallLenM, 0, ceilingM, isSelected);
+    }
+    if (wallGroup.children.length > 0) {
+      roomGroup.add(wallGroup);
     }
   }
 
@@ -671,6 +681,7 @@ export function buildRoomSceneGroup(
       if (!se) continue;
       const wallYaw = -Math.atan2(se.tangent.y, se.tangent.x);
       const doorGroup = new THREE.Group();
+      doorGroup.name = element.name;
       const normalShiftM = se.isInterior ? 0 : wallThickM * 0.5;
       const cx = pl.center.x * CM_TO_M + se.outwardNormal.x * normalShiftM;
       const cz = pl.center.y * CM_TO_M + se.outwardNormal.y * normalShiftM;
@@ -854,6 +865,7 @@ export function buildRoomSceneGroup(
       if (!se) continue;
       const wallYaw = -Math.atan2(se.tangent.y, se.tangent.x);
       const winGroup = new THREE.Group();
+      winGroup.name = element.name;
       const normalShiftM = se.isInterior ? 0 : wallThickM * 0.5;
       const cx = pl.center.x * CM_TO_M + se.outwardNormal.x * normalShiftM;
       const cz = pl.center.y * CM_TO_M + se.outwardNormal.y * normalShiftM;
@@ -901,6 +913,7 @@ export function buildRoomSceneGroup(
       roomGroup.add(winGroup);
     } else if (element.kind === 'table') {
       const tableGroup = new THREE.Group();
+      tableGroup.name = element.name;
       const normalDir = pl.facingNormal;
       tableGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
       tableGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
@@ -961,6 +974,7 @@ export function buildRoomSceneGroup(
       roomGroup.add(tableGroup);
     } else if (element.kind === 'round_table') {
       const rtGroup = new THREE.Group();
+      rtGroup.name = element.name;
       const normalDir = pl.facingNormal;
       rtGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
       rtGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
@@ -1015,6 +1029,7 @@ export function buildRoomSceneGroup(
       roomGroup.add(rtGroup);
     } else if (element.kind === 'sofa') {
       const sofaGroup = new THREE.Group();
+      sofaGroup.name = element.name;
       const normalDir = pl.facingNormal;
       sofaGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
       sofaGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
@@ -1110,6 +1125,7 @@ export function buildRoomSceneGroup(
       roomGroup.add(sofaGroup);
     } else if (element.kind === 'chair') {
       const chairGroup = new THREE.Group();
+      chairGroup.name = element.name;
       const normalDir = pl.facingNormal;
       chairGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
       chairGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
@@ -1172,6 +1188,7 @@ export function buildRoomSceneGroup(
       roomGroup.add(chairGroup);
     } else if (element.kind === 'bed') {
       const bedGroup = new THREE.Group();
+      bedGroup.name = element.name;
       const normalDir = pl.facingNormal;
       bedGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
       bedGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
@@ -1306,6 +1323,7 @@ export function buildRoomSceneGroup(
         openPartsMap: openCabinetParts,
       });
 
+      cabGroup.name = element.name;
       cabGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
       cabGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
 
@@ -1323,6 +1341,7 @@ export function buildRoomSceneGroup(
       roomGroup.add(cabGroup);
     } else if (element.kind === 'toilet') {
       const toiletGroup = new THREE.Group();
+      toiletGroup.name = element.name;
       const normalDir = pl.facingNormal;
       toiletGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
       toiletGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
@@ -1394,6 +1413,7 @@ export function buildRoomSceneGroup(
       roomGroup.add(toiletGroup);
     } else if (element.kind === 'urinal') {
       const urinalGroup = new THREE.Group();
+      urinalGroup.name = element.name;
       const normalDir = pl.facingNormal;
       urinalGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
       urinalGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
@@ -1451,6 +1471,7 @@ export function buildRoomSceneGroup(
       roomGroup.add(urinalGroup);
     } else if (element.kind === 'shower') {
       const showerGroup = new THREE.Group();
+      showerGroup.name = element.name;
       const normalDir = pl.facingNormal;
       showerGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
       showerGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
@@ -1499,6 +1520,7 @@ export function buildRoomSceneGroup(
       roomGroup.add(showerGroup);
     } else if (element.kind === 'sink') {
       const sinkGroup = new THREE.Group();
+      sinkGroup.name = element.name;
       const normalDir = pl.facingNormal;
       sinkGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
       sinkGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
@@ -1565,6 +1587,7 @@ export function buildRoomSceneGroup(
       roomGroup.add(sinkGroup);
     } else if (element.kind === 'bed_curtain') {
       const curtainGroup = new THREE.Group();
+      curtainGroup.name = element.name;
       const normalDir = pl.facingNormal;
       curtainGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
       curtainGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
@@ -1672,6 +1695,7 @@ export function buildRoomSceneGroup(
       handles.hasAnyLightFixture = true;
       const isOn = element.lightOn !== false;
       const lampGroup = new THREE.Group();
+      lampGroup.name = element.name;
       const normalDir = pl.facingNormal;
       const clampedElevM =
         element.kind === 'wall_sconce'
