@@ -33,6 +33,10 @@ import {
   resolveCabinetSpecForElement,
   resolveSinkPositionForSpec,
 } from '../utils/cabinetDesigner';
+import {
+  projectCustomComponentElevation2D,
+  sanitizeCustomComponentSpec,
+} from '../utils/customComponentDesigner';
 
 interface ElevationCanvasProps {
   project: FloorplanProject;
@@ -418,6 +422,7 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                 track_light: { fill: '#fef3c7', stroke: '#334155' },
                 recessed_light: { fill: '#fef08a', stroke: '#d97706' },
                 wall_sconce: { fill: '#ffedd5', stroke: '#b45309' },
+                custom_component: { fill: '#eef2ff', stroke: '#4338ca', opacity: 0.3 },
               };
               const baseP = palette[f.kind] ?? { fill: '#f1f5f9', stroke: '#475569' };
               const customHex = sanitizeHexColor(f.color);
@@ -708,6 +713,53 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                       strokeWidth={1.6 * s}
                     />
                   )}
+                  {f.kind === 'custom_component' &&
+                    (() => {
+                      const compSpec = sanitizeCustomComponentSpec(
+                        f.customComponentSpec,
+                        { widthCm: fw, depthCm: f.depthCm, heightCm: f.heightCm },
+                        customHex
+                      );
+                      const elevParts = projectCustomComponentElevation2D(
+                        compSpec,
+                        fw,
+                        f.heightCm
+                      );
+                      return elevParts.map((part) => {
+                        const partFill = customHex || part.color;
+                        const partStroke = darkenHexColor(partFill, 0.58);
+                        const px = midX + part.cx - part.wCm * 0.5;
+                        const py = -(f.elevationCm + part.yBottomCm + part.hCm);
+                        if (part.isRound) {
+                          return (
+                            <ellipse
+                              key={part.id}
+                              cx={midX + part.cx}
+                              cy={py + part.hCm * 0.5}
+                              rx={part.wCm * 0.5}
+                              ry={part.hCm * 0.5}
+                              fill={partFill}
+                              fillOpacity={part.opacity}
+                              stroke={partStroke}
+                              strokeWidth={1.1 * s}
+                            />
+                          );
+                        }
+                        return (
+                          <rect
+                            key={part.id}
+                            x={px}
+                            y={py}
+                            width={part.wCm}
+                            height={part.hCm}
+                            fill={partFill}
+                            fillOpacity={part.opacity}
+                            stroke={partStroke}
+                            strokeWidth={1.1 * s}
+                          />
+                        );
+                      });
+                    })()}
                   {f.kind === 'bed_curtain' && (
                     <>
                       <line

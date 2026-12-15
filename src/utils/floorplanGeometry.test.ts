@@ -830,9 +830,9 @@ test('computeWallDragResult slides wall-anchored openings/fixtures and detaches 
   assert.deepEqual(unsnappedSlide, { mode: 'wall', offsetCm: 2 });
 });
 
-test('ELEMENT_CATEGORIES covers all 19 element kinds without duplicates', () => {
+test('ELEMENT_CATEGORIES covers all 20 element kinds without duplicates', () => {
   const allDefaultKinds = Object.keys(ELEMENT_KIND_DEFAULTS);
-  assert.equal(allDefaultKinds.length, 19);
+  assert.equal(allDefaultKinds.length, 20);
   const seen: string[] = [];
   for (const cat of ELEMENT_CATEGORIES) {
     assert.ok(cat.kinds.length > 0, `Empty category: ${cat.id}`);

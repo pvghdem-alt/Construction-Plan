@@ -370,6 +370,99 @@
         "updatedAt"
       ]
     },
+    "CustomComponentDocument": {
+      "title": "CustomComponentDocument",
+      "description": "Reusable AI-generated and user-edited 3D/2D custom spatial component template.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Custom component template ID",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Component display name",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "category": {
+          "type": "string",
+          "enum": ["furniture", "storage", "bathroom", "medical", "lighting"],
+          "description": "Component category"
+        },
+        "prompt": {
+          "type": "string",
+          "description": "Natural-language description used to generate or describe the component",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "widthCm": {
+          "type": "number",
+          "description": "Overall bounding width in cm (8 to 600)"
+        },
+        "depthCm": {
+          "type": "number",
+          "description": "Overall bounding depth in cm (6 to 600)"
+        },
+        "heightCm": {
+          "type": "number",
+          "description": "Overall bounding height in cm (4 to 400)"
+        },
+        "elevationCm": {
+          "type": "number",
+          "description": "Default elevation off floor in cm (0 to 350)"
+        },
+        "defaultPlacement": {
+          "type": "string",
+          "enum": ["wall", "free"],
+          "description": "Default placement mode when inserted into floorplan"
+        },
+        "color": {
+          "type": "string",
+          "description": "Optional uniform hex color tint",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "spec": {
+          "type": "object",
+          "description": "Parametric 3D multi-part specification (optional summary + parts array max 32)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "category",
+        "prompt",
+        "widthCm",
+        "depthCm",
+        "heightCm",
+        "elevationCm",
+        "defaultPlacement",
+        "spec",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "PublicShareLinkDocument": {
       "title": "PublicShareLinkDocument",
       "description": "Immutable public read-only short-link snapshot of a floorplan accessible by unguessable short ID without sign-in (contains zero PII).",
@@ -502,6 +595,12 @@
         "$ref": "#/entities/CustomCabinetDocument"
       },
       "description": "User-owned reusable custom cabinet library templates."
+    },
+    "/users/{userId}/custom_components/{componentId}": {
+      "schema": {
+        "$ref": "#/entities/CustomComponentDocument"
+      },
+      "description": "User-owned reusable AI-generated and custom-edited 3D component database."
     },
     "/shared_floorplans/{shareId}": {
       "schema": {

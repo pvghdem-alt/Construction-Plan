@@ -275,12 +275,419 @@ async function analyzeWithRetry(
   throw lastErr;
 }
 
+const COMPONENT_ALLOWED_CATEGORIES = new Set([
+  'furniture',
+  'storage',
+  'bathroom',
+  'medical',
+  'lighting',
+]);
+const COMPONENT_ALLOWED_SHAPES = new Set(['box', 'cylinder', 'sphere', 'cone', 'torus']);
+const COMPONENT_ALLOWED_FINISHES = new Set(['matte', 'wood', 'metal', 'glass']);
+
+const COMPONENT_DESIGN_PROMPT = `你是一位資深的 3D 工業設計與室內空間 CAD 建模師。請根據使用者的文字敘述，設計一個結構合理、比例真實、具備多組件細節的 3D 空間元件模型。
+
+座標與單位規範（全部使用公分 cm）：
+1. **原點與包圍盒**：
+   - \`X\` 軸為左右寬度（以 \`0\` 為中心，左右對稱範圍約 \`-widthCm/2\` 到 \`+widthCm/2\`）。
+   - \`Z\` 軸為前後深度（以 \`0\` 為中心，\`+Z\` 朝向前方／正面，範圍約 \`-depthCm/2\` 到 \`+depthCm/2\`）。
+   - \`Y\` 軸為垂直高度（**以元件自身底部為 \`0\` 向上延伸**，每個組件的 \`yCm\` 是該組件「中心點」的高度！例如厚度 \`4\` cm、放在地面的底座 \`yCm = 2\`；總高 \`75\` cm 的桌面 \`hCm = 4\`、則 \`yCm = 73\`，\`yCm - hCm/2\` 不可低於 \`0\`）。
+2. **幾何形狀 (\`shape\`)**：
+   - \`box\`：方塊、板材、桌面、座墊、櫃體、靠背、抽屜
+   - \`cylinder\`：圓柱、圓桌面（\`wCm = dCm\`, 較小的 \`hCm\`）、桌腳、金屬管、圓形吸頂座、圓筒柱
+   - \`sphere\`：球體、燈泡、萬向輪、裝飾球、圓弧抱枕
+   - \`cone\`：圓錐、燈罩（上窄下寬）、錐形腳座
+   - \`torus\`：圓環、金屬框圈、掛圈、扶手框（預設水平環，可用 \`rotXDeg\` 旋轉成垂直環）
+3. **材質 (\`finish\`) 與顏色 (\`color\`)**：
+   - \`wood\`（實木／木紋如橡木 \`#d9b382\`、胡桃木 \`#7c4d2b\`）
+   - \`metal\`（不鏽鋼 \`#cbd5e1\`、霧黑鐵件 \`#1e293b\`、霧金黃銅 \`#d97706\`）
+   - \`glass\`（玻璃／透明壓克力 \`#bae6fd\`，可搭配 \`opacity: 0.45\`）
+   - \`matte\`（烤漆、陶瓷 \`#f8fafc\`、布料／皮革）
+   - \`color\` 必須為標準 6 位數 Hex 色碼（如 \`#d9b382\`）。
+4. **組件數量與結構細節**：
+   - 請拆解成 **4 到 20 個** 結構清晰、互不浮空的組件（例如桌板、桌下圍框、四支桌腳；或椅子含坐墊、靠背、扶手、四腳；或櫃體含側板、頂底板、背板、層板、抽屜面板、把手），讓 3D 與 2D 俯視輪廓都能清楚辨識。
+   - \`category\` 必須為以下之一：\`furniture\`、\`storage\`、\`bathroom\`、\`medical\`、\`lighting\`。
+   - \`defaultPlacement\`：靠牆壁掛或靠牆設備用 \`wall\`，可自由擺放或吊掛中央用 \`free\`。
+   - \`elevationCm\`：落地物件為 \`0\`；壁掛物件約 \`120-160\`；吊燈／吸頂燈約 \`180-240\`。
+   - 所有 \`name\` 與 \`summary\` 請使用繁體中文。`;
+
+async function callComponentModel(
+  ai: GoogleGenAI,
+  model: string,
+  userPrompt: string,
+  categoryHint?: string,
+  currentComponent?: unknown
+) {
+  const parts: Array<{ text: string }> = [{ text: COMPONENT_DESIGN_PROMPT }];
+  if (categoryHint && COMPONENT_ALLOWED_CATEGORIES.has(categoryHint)) {
+    parts.push({ text: `建議元件分類：${categoryHint}` });
+  }
+  if (currentComponent && typeof currentComponent === 'object') {
+    parts.push({
+      text: `使用者想在「現有元件 JSON」的基礎上進行修改調整，請保留合理部分並依最新指示修改：\n${JSON.stringify(
+        currentComponent
+      ).slice(0, 12000)}`,
+    });
+  }
+  parts.push({ text: `使用者需求敘述：\n${userPrompt}` });
+
+  return ai.models.generateContent({
+    model,
+    contents: { parts },
+    config: {
+      systemInstruction:
+        'You are a 3D architectural CAD component generator. Always output strictly valid JSON conforming to the schema. Keep coordinates centered in X and Z, grounded with bottom at Y >= 0, and use Traditional Chinese names.',
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          name: {
+            type: Type.STRING,
+            description: 'Concise Traditional Chinese name of the component (max 24 chars).',
+          },
+          category: {
+            type: Type.STRING,
+            description: 'One of: furniture, storage, bathroom, medical, lighting',
+          },
+          summary: {
+            type: Type.STRING,
+            description: 'Brief Traditional Chinese description of structure and materials.',
+          },
+          widthCm: { type: Type.NUMBER },
+          depthCm: { type: Type.NUMBER },
+          heightCm: { type: Type.NUMBER },
+          elevationCm: { type: Type.NUMBER },
+          defaultPlacement: {
+            type: Type.STRING,
+            description: 'wall or free',
+          },
+          parts: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                name: { type: Type.STRING },
+                shape: {
+                  type: Type.STRING,
+                  description: 'box, cylinder, sphere, cone, or torus',
+                },
+                xCm: { type: Type.NUMBER },
+                yCm: { type: Type.NUMBER },
+                zCm: { type: Type.NUMBER },
+                wCm: { type: Type.NUMBER },
+                dCm: { type: Type.NUMBER },
+                hCm: { type: Type.NUMBER },
+                rotXDeg: { type: Type.NUMBER },
+                rotYDeg: { type: Type.NUMBER },
+                rotZDeg: { type: Type.NUMBER },
+                color: {
+                  type: Type.STRING,
+                  description: '6-digit hex color like #d9b382',
+                },
+                finish: {
+                  type: Type.STRING,
+                  description: 'matte, wood, metal, or glass',
+                },
+                opacity: { type: Type.NUMBER },
+              },
+              required: [
+                'id',
+                'name',
+                'shape',
+                'xCm',
+                'yCm',
+                'zCm',
+                'wCm',
+                'dCm',
+                'hCm',
+                'color',
+                'finish',
+              ],
+            },
+          },
+        },
+        required: [
+          'name',
+          'category',
+          'summary',
+          'widthCm',
+          'depthCm',
+          'heightCm',
+          'elevationCm',
+          'defaultPlacement',
+          'parts',
+        ],
+      },
+    },
+  });
+}
+
+async function generateComponentWithRetry(
+  ai: GoogleGenAI,
+  userPrompt: string,
+  categoryHint?: string,
+  currentComponent?: unknown,
+  attempts = 2
+) {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await callComponentModel(
+        ai,
+        'gemini-4-hydrogen',
+        userPrompt,
+        categoryHint,
+        currentComponent
+      );
+    } catch (err) {
+      lastErr = err;
+      if (!isTransientOverloadError(err)) {
+        throw err;
+      }
+      if (i < attempts - 1) {
+        const baseDelay = 1100 * Math.pow(2, i);
+        const jitter = Math.floor(Math.random() * 400);
+        await new Promise((r) => setTimeout(r, baseDelay + jitter));
+      }
+    }
+  }
+  if (isTransientOverloadError(lastErr)) {
+    try {
+      return await callComponentModel(
+        ai,
+        'gemini-3.1-flash-lite',
+        userPrompt,
+        categoryHint,
+        currentComponent
+      );
+    } catch (fallbackErr) {
+      lastErr = fallbackErr;
+    }
+  }
+  throw lastErr;
+}
+
+function sanitizeServerHexColor(val: unknown, fallback = '#d9b382'): string {
+  if (typeof val !== 'string') return fallback;
+  const trimmed = val.trim();
+  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toLowerCase() : fallback;
+}
+
+function sanitizeGeneratedComponentResponse(
+  raw: Record<string, unknown>,
+  promptText: string
+) {
+  const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+  const numOr = (v: unknown, fb: number) =>
+    typeof v === 'number' && Number.isFinite(v) ? v : fb;
+
+  const rawParts = Array.isArray(raw.parts) ? raw.parts.slice(0, 32) : [];
+  const parts = rawParts
+    .filter((p): p is Record<string, unknown> => Boolean(p) && typeof p === 'object')
+    .map((p, idx) => {
+      const shape = COMPONENT_ALLOWED_SHAPES.has(String(p.shape))
+        ? String(p.shape)
+        : 'box';
+      const finish = COMPONENT_ALLOWED_FINISHES.has(String(p.finish))
+        ? String(p.finish)
+        : 'matte';
+      const wCm = round1(clamp(numOr(p.wCm, 30), 0.5, 600));
+      const dCm = round1(clamp(numOr(p.dCm, 30), 0.5, 600));
+      const hCm = round1(clamp(numOr(p.hCm, 30), 0.5, 400));
+      const idRaw = typeof p.id === 'string' ? p.id.trim().replace(/[^a-zA-Z0-9_-]/g, '_') : '';
+      const rotXDeg =
+        typeof p.rotXDeg === 'number' && Number.isFinite(p.rotXDeg) && Math.abs(p.rotXDeg) > 0.1
+          ? round1(clamp(p.rotXDeg, -360, 360))
+          : undefined;
+      const rotYDeg =
+        typeof p.rotYDeg === 'number' && Number.isFinite(p.rotYDeg) && Math.abs(p.rotYDeg) > 0.1
+          ? round1(clamp(p.rotYDeg, -360, 360))
+          : undefined;
+      const rotZDeg =
+        typeof p.rotZDeg === 'number' && Number.isFinite(p.rotZDeg) && Math.abs(p.rotZDeg) > 0.1
+          ? round1(clamp(p.rotZDeg, -360, 360))
+          : undefined;
+      const opacityRaw =
+        typeof p.opacity === 'number' && Number.isFinite(p.opacity) ? p.opacity : undefined;
+      const opacity =
+        opacityRaw !== undefined && opacityRaw < 0.995
+          ? Math.round(clamp(opacityRaw, 0.15, 1) * 100) / 100
+          : undefined;
+
+      return {
+        id: (idRaw || `part-${idx + 1}`).slice(0, 64),
+        name:
+          typeof p.name === 'string' && p.name.trim()
+            ? p.name.trim().slice(0, 48)
+            : `組件 ${idx + 1}`,
+        shape,
+        xCm: round1(clamp(numOr(p.xCm, 0), -400, 400)),
+        yCm: round1(clamp(numOr(p.yCm, hCm * 0.5), -100, 500)),
+        zCm: round1(clamp(numOr(p.zCm, 0), -400, 400)),
+        wCm,
+        dCm,
+        hCm,
+        ...(rotXDeg !== undefined ? { rotXDeg } : {}),
+        ...(rotYDeg !== undefined ? { rotYDeg } : {}),
+        ...(rotZDeg !== undefined ? { rotZDeg } : {}),
+        color: sanitizeServerHexColor(p.color, '#d9b382'),
+        finish,
+        ...(opacity !== undefined ? { opacity } : {}),
+      };
+    });
+
+  if (parts.length === 0) {
+    return null;
+  }
+
+  // Normalize X/Z center and ground Y >= 0
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const p of parts) {
+    minX = Math.min(minX, p.xCm - p.wCm * 0.5);
+    maxX = Math.max(maxX, p.xCm + p.wCm * 0.5);
+    minY = Math.min(minY, p.yCm - p.hCm * 0.5);
+    maxY = Math.max(maxY, p.yCm + p.hCm * 0.5);
+    minZ = Math.min(minZ, p.zCm - p.dCm * 0.5);
+    maxZ = Math.max(maxZ, p.zCm + p.dCm * 0.5);
+  }
+  const shiftX = (minX + maxX) * 0.5;
+  const shiftZ = (minZ + maxZ) * 0.5;
+  const shiftY = minY;
+  const normalizedParts = parts.map((p) => ({
+    ...p,
+    xCm: round1(p.xCm - shiftX),
+    yCm: round1(p.yCm - shiftY),
+    zCm: round1(p.zCm - shiftZ),
+  }));
+
+  const measuredW = round1(Math.max(10, maxX - minX));
+  const measuredD = round1(Math.max(8, maxZ - minZ));
+  const measuredH = round1(Math.max(8, maxY - minY));
+
+  const category = COMPONENT_ALLOWED_CATEGORIES.has(String(raw.category))
+    ? String(raw.category)
+    : 'furniture';
+
+  const now = Date.now();
+  return {
+    id: `comp-${now.toString(36)}`,
+    name:
+      typeof raw.name === 'string' && raw.name.trim()
+        ? raw.name.trim().slice(0, 60)
+        : 'AI 生成元件',
+    category,
+    prompt: promptText.slice(0, 1000),
+    widthCm: round1(clamp(numOr(raw.widthCm, measuredW), 8, 600)),
+    depthCm: round1(clamp(numOr(raw.depthCm, measuredD), 6, 600)),
+    heightCm: round1(clamp(numOr(raw.heightCm, measuredH), 4, 400)),
+    elevationCm: round1(clamp(numOr(raw.elevationCm, 0), 0, 350)),
+    defaultPlacement: raw.defaultPlacement === 'wall' ? 'wall' : 'free',
+    spec: {
+      summary:
+        typeof raw.summary === 'string' && raw.summary.trim()
+          ? raw.summary.trim().slice(0, 200)
+          : undefined,
+      parts: normalizedParts,
+    },
+    createdAtMs: now,
+    updatedAtMs: now,
+  };
+}
+
 async function createServer() {
   const app = express();
   app.use(express.json({ limit: '25mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  app.post('/api/generate-component', async (req, res) => {
+    try {
+      const { prompt, categoryHint, currentComponent } = req.body ?? {};
+      const promptText = typeof prompt === 'string' ? prompt.trim() : '';
+      if (promptText.length < 2) {
+        res.status(400).json({ error: '請輸入至少 2 個字的元件設計描述。' });
+        return;
+      }
+      if (promptText.length > 1000) {
+        res.status(400).json({ error: '元件描述請勿超過 1000 字。' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            '伺服器尚未設定有效的 GEMINI_API_KEY。請於 AI Studio 的 Settings > Secrets 面板確認 GEMINI_API_KEY 設定。',
+        });
+        return;
+      }
+
+      const aiResponse = await generateComponentWithRetry(
+        ai,
+        promptText,
+        typeof categoryHint === 'string' ? categoryHint : undefined,
+        currentComponent
+      );
+      const rawText = (aiResponse.text ?? '').trim();
+      if (!rawText) {
+        res.status(502).json({ error: 'AI 模型未回傳有效的元件模型資料，請再試一次。' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      const component = sanitizeGeneratedComponentResponse(parsed, promptText);
+      if (!component) {
+        res.status(422).json({
+          error: 'AI 產生的幾何組件為空，請嘗試補充尺寸、形狀或材質描述後再生成一次。',
+        });
+        return;
+      }
+
+      res.json({ component });
+    } catch (err) {
+      console.error('Error in /api/generate-component:', err);
+      const rawMessage = extractErrorMessage(err);
+      let readableMessage = rawMessage;
+      try {
+        const parsedErr = JSON.parse(rawMessage);
+        if (typeof parsedErr?.error?.message === 'string' && parsedErr.error.message.trim()) {
+          readableMessage = parsedErr.error.message.trim();
+        }
+      } catch {
+        // Not raw JSON
+      }
+
+      if (rawMessage.includes('API_KEY_INVALID') || rawMessage.includes('PERMISSION_DENIED')) {
+        res.status(403).json({
+          error: 'Gemini API 金鑰權限不足或無效，請檢查 Settings > Secrets 中的 GEMINI_API_KEY。',
+        });
+        return;
+      }
+      if (rawMessage.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({
+          error: 'AI 模型請求額度已達上限，請稍後再試。',
+        });
+        return;
+      }
+      if (isTransientOverloadError(err)) {
+        res.status(503).json({
+          error: 'Gemini AI 模型目前因瞬間流量過高而暫時忙碌（503），請數秒後再試一次。',
+        });
+        return;
+      }
+      res.status(500).json({
+        error: `AI 生成元件失敗：${readableMessage}`,
+      });
+    }
   });
 
   app.post('/api/analyze-floorplan', async (req, res) => {

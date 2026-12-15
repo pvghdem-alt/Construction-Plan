@@ -23,6 +23,10 @@ import {
   resolveCabinetSpecForElement,
   resolveSinkPositionForSpec,
 } from '../utils/cabinetDesigner';
+import {
+  projectCustomComponentTopDown2D,
+  sanitizeCustomComponentSpec,
+} from '../utils/customComponentDesigner';
 import type {
   FloorplanProject,
   Point2D,
@@ -2766,6 +2770,117 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                   >
                     {element.name}
                     {isOn ? '' : ' (關)'}
+                  </text>
+                </g>
+              );
+            }
+
+            if (element.kind === 'custom_component') {
+              const halfW = pl.clampedWidthCm * 0.5;
+              const halfD = element.depthCm * 0.5;
+              const compSpec = sanitizeCustomComponentSpec(
+                element.customComponentSpec,
+                {
+                  widthCm: pl.clampedWidthCm,
+                  depthCm: element.depthCm,
+                  heightCm: element.heightCm,
+                },
+                customColor || undefined
+              );
+              const projectedParts = projectCustomComponentTopDown2D(
+                compSpec,
+                pl.clampedWidthCm,
+                element.depthCm
+              );
+              const strokeCol = isSelected ? '#1d4ed8' : customStrokeColor || '#4338ca';
+              const txtCol = customTextColor || '#1e1b4b';
+
+              return (
+                <g
+                  key={element.id}
+                  data-interactive="true"
+                  data-element-id={element.id}
+                  className={!readOnly ? 'cursor-move' : 'cursor-pointer'}
+                  onPointerDown={startFreeDrag}
+                  onDoubleClick={handleElementDoubleClick}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectElement(element.id);
+                    onSelectEdge(null);
+                  }}
+                >
+                  <g
+                    transform={`matrix(${tangent.x} ${tangent.y} ${normalDir.x} ${normalDir.y} ${boxCenter.x} ${boxCenter.y})`}
+                  >
+                    <rect
+                      x={-halfW}
+                      y={-halfD}
+                      width={pl.clampedWidthCm}
+                      height={element.depthCm}
+                      fill={customColor || '#eef2ff'}
+                      fillOpacity="0.32"
+                      stroke={strokeCol}
+                      strokeWidth={(isSelected ? 2.4 : 1.4) * s}
+                      strokeDasharray={isSelected ? undefined : `${4 * s} ${3 * s}`}
+                    />
+                    {projectedParts.map((part) => {
+                      const partFill = customColor || part.color;
+                      const partStroke = customStrokeColor || darkenHexColor(partFill, 0.58);
+                      const transformAttr = part.rotDeg ? `rotate(${part.rotDeg} ${part.cx} ${part.cy})` : undefined;
+                      if (part.kind === 'circle') {
+                        return (
+                          <ellipse
+                            key={part.id}
+                            cx={part.cx}
+                            cy={part.cy}
+                            rx={part.w * 0.5}
+                            ry={part.d * 0.5}
+                            transform={transformAttr}
+                            fill={partFill}
+                            fillOpacity={part.opacity}
+                            stroke={partStroke}
+                            strokeWidth={1.1 * s}
+                          />
+                        );
+                      }
+                      return (
+                        <rect
+                          key={part.id}
+                          x={part.cx - part.w * 0.5}
+                          y={part.cy - part.d * 0.5}
+                          width={part.w}
+                          height={part.d}
+                          transform={transformAttr}
+                          fill={partFill}
+                          fillOpacity={part.opacity}
+                          stroke={partStroke}
+                          strokeWidth={1.1 * s}
+                        />
+                      );
+                    })}
+                  </g>
+                  <text
+                    x={boxCenter.x}
+                    y={boxCenter.y - 4 * s}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill={txtCol}
+                    fontSize={9.5 * s}
+                    fontWeight="700"
+                    className="font-sans pointer-events-none"
+                  >
+                    {element.name}
+                  </text>
+                  <text
+                    x={boxCenter.x}
+                    y={boxCenter.y + 8 * s}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill={customTextColor || '#3730a3'}
+                    fontSize={8 * s}
+                    className="font-mono tabular-nums pointer-events-none"
+                  >
+                    {Math.round(pl.clampedWidthCm)}×{Math.round(element.depthCm)}
                   </text>
                 </g>
               );

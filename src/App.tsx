@@ -18,6 +18,7 @@ import {
   PackagePlus,
   PanelLeftClose,
   PanelLeftOpen,
+  Sparkles,
 } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
@@ -52,6 +53,7 @@ import {
   type ShareAccessLevel,
 } from './utils/cloudShareHelpers';
 import { CloudStorageModal } from './components/CloudStorageModal';
+import { AiComponentStudioView } from './components/AiComponentStudioView';
 import { CabinetDesignerView } from './components/CabinetDesignerView';
 import { ElementDimensionsModal } from './components/ElementDimensionsModal';
 import { ElevationCanvas } from './components/ElevationCanvas';
@@ -70,6 +72,11 @@ import {
   upsertCloudCustomCabinet,
 } from './services/customCabinets';
 import {
+  deleteCloudCustomComponent,
+  subscribeUserCustomComponents,
+  upsertCloudCustomComponent,
+} from './services/customComponents';
+import {
   CABINET_LOCAL_STORAGE_KEY,
   createElementFromCabinetTemplate,
   loadLocalCustomCabinets,
@@ -77,8 +84,16 @@ import {
   sanitizeCabinetSpec,
   saveLocalCustomCabinets,
 } from './utils/cabinetDesigner';
+import {
+  createElementFromCustomComponent,
+  loadLocalCustomComponents,
+  mergeCustomComponentLibraries,
+  sanitizeCustomComponentSpec,
+  saveLocalCustomComponents,
+} from './utils/customComponentDesigner';
 import type {
   CustomCabinetTemplate,
+  CustomComponentTemplate,
   FloorplanElement,
   FloorplanProject,
   QuoteLineItem,
@@ -240,6 +255,12 @@ export default function App() {
   );
   const [cabinetDesignElementId, setCabinetDesignElementId] = useState<string | null>(null);
 
+  // Reusable AI Custom Component Database (localStorage + Firestore sync)
+  const [customComponents, setCustomComponents] = useState<CustomComponentTemplate[]>(() =>
+    loadLocalCustomComponents()
+  );
+  const [componentDesignElementId, setComponentDesignElementId] = useState<string | null>(null);
+
   const canvas2DRef = useRef<Floorplan2DHandle | null>(null);
   const canvas3DRef = useRef<Floorplan3DHandle | null>(null);
   const clipboardElementRef = useRef<FloorplanElement | null>(null);
@@ -367,11 +388,23 @@ export default function App() {
         : null,
     [project.elements, cabinetDesignElementId]
   );
+  const componentDesignElement = useMemo(
+    () =>
+      componentDesignElementId
+        ? project.elements.find((el) => el.id === componentDesignElementId) ?? null
+        : null,
+    [project.elements, componentDesignElementId]
+  );
 
   // Persist custom cabinet library to localStorage whenever modified
   useEffect(() => {
     saveLocalCustomCabinets(customCabinets);
   }, [customCabinets]);
+
+  // Persist AI custom component database to localStorage whenever modified
+  useEffect(() => {
+    saveLocalCustomComponents(customComponents);
+  }, [customComponents]);
 
   // Auth listener + conditional Firestore onSnapshot listener (requires verified email per firestore.rules)
   useEffect(() => {
@@ -450,11 +483,21 @@ export default function App() {
         setCloudError(err.message);
       }
     );
+    const unsubCustomComponents = subscribeUserCustomComponents(
+      user.uid,
+      (cloudComponents) => {
+        setCustomComponents((prev) => mergeCustomComponentLibraries(prev, cloudComponents));
+      },
+      (err) => {
+        setCloudError(err.message);
+      }
+    );
     return () => {
       unsubOwn();
       unsubMyShares();
       unsubSharedWithMe();
       unsubCustomCabinets();
+      unsubCustomComponents();
     };
   }, [authReady, user, authRefreshTick]);
 
@@ -1053,6 +1096,107 @@ export default function App() {
     setMobilePanel('canvas');
   }, []);
 
+  const handleSaveCustomComponent = useCallback(
+    async (template: CustomComponentTemplate, isNew: boolean) => {
+      setCustomComponents((prev) =>
+        mergeCustomComponentLibraries(
+          prev.filter((t) => t.id !== template.id),
+          [template]
+        )
+      );
+      if (user && user.emailVerified) {
+        try {
+          await upsertCloudCustomComponent(user.uid, template, isNew);
+        } catch (err) {
+          showToast(
+            err instanceof Error
+              ? `已儲存在本機，雲端同步失敗：${err.message}`
+              : '已儲存在本機，雲端同步失敗'
+          );
+          return;
+        }
+      }
+      showToast(isNew ? `已儲存元件「${template.name}」至資料庫` : `已更新資料庫元件「${template.name}」`);
+    },
+    [user, showToast]
+  );
+
+  const handleDeleteCustomComponent = useCallback(
+    async (templateId: string) => {
+      setCustomComponents((prev) => prev.filter((t) => t.id !== templateId));
+      if (user && user.emailVerified) {
+        try {
+          await deleteCloudCustomComponent(user.uid, templateId);
+        } catch (err) {
+          showToast(err instanceof Error ? `雲端刪除失敗：${err.message}` : '雲端刪除失敗');
+          return;
+        }
+      }
+      showToast('已從元件資料庫刪除');
+    },
+    [user, showToast]
+  );
+
+  const handleInsertCustomComponent = useCallback(
+    (template: CustomComponentTemplate) => {
+      const currentProj = projectRef.current;
+      const currentSolved = solveFloorplan(currentProj);
+      const created = createElementFromCustomComponent({
+        template,
+        project: currentProj,
+        solved: currentSolved,
+        selectedEdgeId,
+      });
+      setProject((prev) => ({
+        ...prev,
+        elements: [...prev.elements, created],
+      }));
+      setSelectedElementId(created.id);
+      setSelectedEdgeId(null);
+      setSelectedSectionId(null);
+      showToast(`已將「${template.name}」加入目前平面圖`);
+    },
+    [selectedEdgeId, setProject, showToast]
+  );
+
+  const handleApplyComponentToElement = useCallback(
+    (elementId: string, draft: CustomComponentTemplate) => {
+      setProject((prev) => ({
+        ...prev,
+        elements: prev.elements.map((el) =>
+          el.id === elementId
+            ? {
+                ...el,
+                kind: 'custom_component',
+                name: draft.name,
+                widthCm: draft.widthCm,
+                depthCm: draft.depthCm,
+                heightCm: draft.heightCm,
+                elevationCm: draft.elevationCm,
+                ...(draft.color ? { color: draft.color } : {}),
+                customComponentId: draft.id,
+                customComponentSpec: sanitizeCustomComponentSpec(
+                  draft.spec,
+                  { widthCm: draft.widthCm, depthCm: draft.depthCm, heightCm: draft.heightCm },
+                  draft.color
+                ),
+              }
+            : el
+        ),
+      }));
+      setComponentDesignElementId(null);
+      setSelectedElementId(elementId);
+      showToast(`已套用「${draft.name}」至空間元件`);
+    },
+    [setProject, showToast]
+  );
+
+  const handleOpenAiComponentStudio = useCallback((editElement?: FloorplanElement | null) => {
+    setComponentDesignElementId(editElement ? editElement.id : null);
+    setViewMode('ai_component');
+    setMobilePanel('canvas');
+  }, []);
+
   const handleExportPdf = useCallback(async () => {
     if (isExportingPdf) return;
     setIsExportingPdf(true);
@@ -1092,6 +1236,7 @@ export default function App() {
         isReadOnly ||
         viewMode === 'quote' ||
         viewMode === 'cabinet' ||
+        viewMode === 'ai_component' ||
         shareModalOpen ||
         cloudModalOpen ||
         wallAreaModalOpen ||
@@ -1347,7 +1492,8 @@ export default function App() {
                   viewMode === '3d' ||
                   viewMode === 'elevation' ||
                   viewMode === 'quote' ||
-                  viewMode === 'cabinet'
+                  viewMode === 'cabinet' ||
+                  viewMode === 'ai_component'
                 ) {
                   setViewMode('2d');
                   setTimeout(() => canvas2DRef.current?.exportPng(), 80);
@@ -1436,6 +1582,9 @@ export default function App() {
               customCabinets={customCabinets}
               onAddCustomCabinet={handleInsertCustomCabinet}
               onOpenCabinetDesigner={handleOpenCabinetDesigner}
+              customComponents={customComponents}
+              onAddCustomComponent={handleInsertCustomComponent}
+              onOpenAiComponentStudio={handleOpenAiComponentStudio}
               onCollapseSidebar={() => setLeftSidebarCollapsed(true)}
             />
           )}
@@ -1561,23 +1710,43 @@ export default function App() {
                   </span>
                 </button>
                 {!isReadOnly && (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={viewMode === 'cabinet'}
-                    onClick={() => setViewMode('cabinet')}
-                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                      viewMode === 'cabinet'
-                        ? 'bg-white text-amber-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <PackagePlus className="w-3.5 h-3.5" />
-                    <span>
-                      櫃體設計
-                      {customCabinets.length > 0 ? ` (${customCabinets.length})` : ''}
-                    </span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={viewMode === 'cabinet'}
+                      onClick={() => setViewMode('cabinet')}
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        viewMode === 'cabinet'
+                          ? 'bg-white text-amber-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <PackagePlus className="w-3.5 h-3.5" />
+                      <span>
+                        櫃體設計
+                        {customCabinets.length > 0 ? ` (${customCabinets.length})` : ''}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={viewMode === 'ai_component'}
+                      data-testid="tab-ai-component"
+                      onClick={() => setViewMode('ai_component')}
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        viewMode === 'ai_component'
+                          ? 'bg-white text-indigo-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>
+                        AI 元件生成
+                        {customComponents.length > 0 ? ` (${customComponents.length})` : ''}
+                      </span>
+                    </button>
+                  </>
                 )}
               </div>
 
@@ -1797,6 +1966,19 @@ export default function App() {
                 onInsertTemplate={handleInsertCustomCabinet}
                 onApplyToFloorplanElement={handleApplyCabinetToElement}
                 onClearEditingElement={() => setCabinetDesignElementId(null)}
+              />
+            )}
+
+            {viewMode === 'ai_component' && (
+              <AiComponentStudioView
+                customComponents={customComponents}
+                editingElement={componentDesignElement}
+                readOnly={isReadOnly}
+                onSaveTemplate={handleSaveCustomComponent}
+                onDeleteTemplate={handleDeleteCustomComponent}
+                onInsertTemplate={handleInsertCustomComponent}
+                onApplyToFloorplanElement={handleApplyComponentToElement}
+                onClearEditingElement={() => setComponentDesignElementId(null)}
               />
             )}
 

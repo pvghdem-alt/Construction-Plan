@@ -4,11 +4,13 @@ import { STLExporter } from 'three/examples/jsm/exporters/STLExporter.js';
 import type {
   CabinetBaseKind,
   CabinetSpec,
+  CustomComponentSpec,
   FloorplanProject,
   SolvedElementPlacement,
   SolvedFloorplan,
 } from '../types/floorplan';
 import { buildInteractiveCabinetMesh } from './cabinet3DBuilder';
+import { buildCustomComponent3DGroup } from './customComponent3DBuilder';
 import { sanitizeCabinetSpec } from './cabinetDesigner';
 import {
   exportObjectToColladaXml,
@@ -173,6 +175,30 @@ export function buildExportableCabinetGroup(params: {
 
   group.name = params.name?.trim() || 'CustomCabinet';
   return group;
+}
+
+/**
+ * Builds a standalone Three.js group for a single custom AI-generated component for SketchUp / CAD export.
+ */
+export function buildExportableCustomComponentGroup(params: {
+  name: string;
+  widthCm: number;
+  depthCm: number;
+  heightCm: number;
+  color?: string;
+  spec: CustomComponentSpec;
+}): THREE.Group {
+  return buildCustomComponent3DGroup({
+    name: params.name || 'CustomComponent',
+    widthCm: params.widthCm,
+    depthCm: params.depthCm,
+    heightCm: params.heightCm,
+    spec: params.spec,
+    tintHex: params.color,
+    wireframe: false,
+    castShadow: false,
+    receiveShadow: false,
+  });
 }
 
 /**

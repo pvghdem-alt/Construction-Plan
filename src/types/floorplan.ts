@@ -19,7 +19,8 @@ export type ElementKind =
   | 'panel_light'
   | 'track_light'
   | 'recessed_light'
-  | 'wall_sconce';
+  | 'wall_sconce'
+  | 'custom_component';
 
 export type ElementCategoryId =
   | 'opening'
@@ -123,7 +124,63 @@ export interface CustomCabinetTemplate {
   updatedAtMs: number;
 }
 
-export type ViewMode = '2d' | '3d' | 'split' | 'elevation' | 'quote' | 'cabinet';
+export type CustomComponentPartShape = 'box' | 'cylinder' | 'sphere' | 'cone' | 'torus';
+
+export type CustomComponentMaterialFinish = 'matte' | 'wood' | 'metal' | 'glass';
+
+export interface CustomComponentPart {
+  id: string;
+  name: string;
+  shape: CustomComponentPartShape;
+  /** Offset along local X axis from component center in cm (-W/2..+W/2) */
+  xCm: number;
+  /** Vertical center height from floor/bottom in cm (0..H) */
+  yCm: number;
+  /** Offset along local Z axis from component center in cm (-D/2..+D/2, +Z is front) */
+  zCm: number;
+  /** Part width along local X in cm */
+  wCm: number;
+  /** Part depth along local Z in cm */
+  dCm: number;
+  /** Part height along local Y in cm */
+  hCm: number;
+  rotXDeg?: number;
+  rotYDeg?: number;
+  rotZDeg?: number;
+  color: string;
+  finish: CustomComponentMaterialFinish;
+  opacity?: number;
+}
+
+export interface CustomComponentSpec {
+  summary?: string;
+  parts: CustomComponentPart[];
+}
+
+export interface CustomComponentTemplate {
+  id: string;
+  name: string;
+  category: ElementCategoryId;
+  prompt: string;
+  widthCm: number;
+  depthCm: number;
+  heightCm: number;
+  elevationCm: number;
+  defaultPlacement: ElementPlacementMode;
+  color?: string;
+  spec: CustomComponentSpec;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type ViewMode =
+  | '2d'
+  | '3d'
+  | 'split'
+  | 'elevation'
+  | 'quote'
+  | 'cabinet'
+  | 'ai_component';
 
 export type CameraPreset = 'iso' | 'top' | 'interior' | 'firstPerson' | 'reset';
 
@@ -195,6 +252,10 @@ export interface FloorplanElement {
   cabinetSpec?: CabinetSpec;
   /** Reference ID if spawned from user's CustomCabinetTemplate library */
   customCabinetId?: string;
+  /** Multi-part 3D/2D parametric geometry spec for AI-generated/custom components */
+  customComponentSpec?: CustomComponentSpec;
+  /** Reference ID if spawned from user's CustomComponentTemplate database */
+  customComponentId?: string;
 }
 
 export interface SectionLine {
@@ -425,6 +486,7 @@ export interface ElevationFurnitureItem {
   depthCm: number;
   color?: string;
   cabinetSpec?: CabinetSpec;
+  customComponentSpec?: CustomComponentSpec;
 }
 
 export type ElevationRenderItem =

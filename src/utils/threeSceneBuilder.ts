@@ -25,6 +25,8 @@ import {
   type CabinetInteractivePartHandle,
 } from './cabinet3DBuilder';
 import { resolveCabinetSpecForElement } from './cabinetDesigner';
+import { buildCustomComponent3DGroup } from './customComponent3DBuilder';
+import { sanitizeCustomComponentSpec } from './customComponentDesigner';
 
 export { applyCabinetPartProgress, type CabinetInteractivePartHandle };
 
@@ -1849,6 +1851,47 @@ export function buildRoomSceneGroup(
       }
 
       roomGroup.add(lampGroup);
+    } else if (element.kind === 'custom_component') {
+      const compSpec = sanitizeCustomComponentSpec(
+        element.customComponentSpec,
+        {
+          widthCm: pl.clampedWidthCm,
+          depthCm: element.depthCm,
+          heightCm: element.heightCm,
+        },
+        customHex
+      );
+      const compGroup = buildCustomComponent3DGroup({
+        name: element.name || 'CustomComponent',
+        widthCm: pl.clampedWidthCm,
+        depthCm: element.depthCm,
+        heightCm: element.heightCm,
+        spec: compSpec,
+        tintHex: customHex,
+        wireframe: false,
+        castShadow: !isSoftwareGl,
+        receiveShadow: !isSoftwareGl,
+        selectedAccentMat: useSelectTint ? selectedAccentMat : undefined,
+        edgeLineMat: new THREE.LineBasicMaterial({
+          color: 0x334155,
+          transparent: true,
+          opacity: 0.2,
+        }),
+      });
+      const normalDir = pl.facingNormal;
+      compGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
+      compGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
+
+      if (isSelected) {
+        const selOutline = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(wM + 0.03, hM + 0.03, dM + 0.03)),
+          selectionEdgeMat
+        );
+        selOutline.position.set(0, hM * 0.5, 0);
+        compGroup.add(selOutline);
+      }
+
+      roomGroup.add(compGroup);
     }
   }
 

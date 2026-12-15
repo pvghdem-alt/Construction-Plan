@@ -18,6 +18,7 @@ import {
   resolveCabinetBaseKind,
   sanitizeCabinetSpec,
 } from './cabinetDesigner';
+import { sanitizeCustomComponentSpec } from './customComponentDesigner';
 
 const ALLOWED_QUOTE_TARGETS = new Set<QuoteSurfaceTarget>([
   'ceiling',
@@ -48,6 +49,7 @@ const ALLOWED_KINDS = new Set<ElementKind>([
   'track_light',
   'recessed_light',
   'wall_sconce',
+  'custom_component',
 ]);
 const ALLOWED_SWING_SET = new Set<DoorSwing>(ALL_DOOR_SWINGS);
 
@@ -223,6 +225,24 @@ export function sanitizeSharedProject(raw: unknown): FloorplanProject | null {
             ...(typeof el.customCabinetId === 'string' && el.customCabinetId.trim()
               ? { customCabinetId: clampString(el.customCabinetId, '', 80) }
               : {}),
+            ...(kind === 'custom_component' &&
+            el.customComponentSpec &&
+            typeof el.customComponentSpec === 'object'
+              ? {
+                  customComponentSpec: sanitizeCustomComponentSpec(
+                    el.customComponentSpec,
+                    {
+                      widthCm: Math.max(5, Math.min(5000, finiteOr(el.widthCm, 100))),
+                      depthCm: Math.max(2, Math.min(5000, finiteOr(el.depthCm, 60))),
+                      heightCm: Math.max(5, Math.min(1000, finiteOr(el.heightCm, 80))),
+                    },
+                    sanitizeHexColor(el.color)
+                  ),
+                }
+              : {}),
+            ...(typeof el.customComponentId === 'string' && el.customComponentId.trim()
+              ? { customComponentId: clampString(el.customComponentId, '', 80) }
+              : {}),
           };
         })
     : [];
@@ -381,6 +401,8 @@ export function compactProjectForShare(project: FloorplanProject): Record<string
       ...(el.lightOn === false ? { lightOn: false } : {}),
       ...(el.cabinetSpec ? { cabinetSpec: el.cabinetSpec } : {}),
       ...(el.customCabinetId ? { customCabinetId: el.customCabinetId } : {}),
+      ...(el.customComponentSpec ? { customComponentSpec: el.customComponentSpec } : {}),
+      ...(el.customComponentId ? { customComponentId: el.customComponentId } : {}),
     })),
   };
 

@@ -33,6 +33,7 @@ import {
   resolveCabinetBaseKind,
   sanitizeCabinetSpec,
 } from '../utils/cabinetDesigner';
+import { sanitizeCustomComponentSpec } from '../utils/customComponentDesigner';
 import {
   buildShareDocId,
   mergeShareEmailLists,
@@ -168,6 +169,24 @@ function sanitizeElement(el: FloorplanElement, idx: number): Record<string, unkn
   }
   if (typeof el.customCabinetId === 'string' && el.customCabinetId.trim()) {
     out.customCabinetId = el.customCabinetId.trim().slice(0, 80);
+  }
+  if (
+    el.kind === 'custom_component' &&
+    el.customComponentSpec &&
+    typeof el.customComponentSpec === 'object'
+  ) {
+    out.customComponentSpec = sanitizeCustomComponentSpec(
+      el.customComponentSpec,
+      {
+        widthCm: Math.max(5, finiteOr(el.widthCm, 100)),
+        depthCm: Math.max(2, finiteOr(el.depthCm, 60)),
+        heightCm: Math.max(4, finiteOr(el.heightCm, 80)),
+      },
+      cleanColor
+    );
+  }
+  if (typeof el.customComponentId === 'string' && el.customComponentId.trim()) {
+    out.customComponentId = el.customComponentId.trim().slice(0, 80);
   }
   return out;
 }

@@ -323,6 +323,80 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
+    function isValidCustomComponentPartSample(part) {
+      return part is map &&
+        part.keys().hasAll(['id', 'name', 'shape', 'xCm', 'yCm', 'zCm', 'wCm', 'dCm', 'hCm', 'color', 'finish']) &&
+        part.keys().hasOnly(['id', 'name', 'shape', 'xCm', 'yCm', 'zCm', 'wCm', 'dCm', 'hCm', 'rotXDeg', 'rotYDeg', 'rotZDeg', 'color', 'finish', 'opacity']) &&
+        part.id is string && part.id.size() >= 1 && part.id.size() <= 64 &&
+        part.name is string && part.name.size() >= 1 && part.name.size() <= 48 &&
+        part.shape is string && part.shape.size() <= 20 && part.shape in ['box', 'cylinder', 'sphere', 'cone', 'torus'] &&
+        part.xCm is number && part.yCm is number && part.zCm is number &&
+        part.wCm is number && part.wCm >= 0.5 && part.wCm <= 800 &&
+        part.dCm is number && part.dCm >= 0.5 && part.dCm <= 800 &&
+        part.hCm is number && part.hCm >= 0.5 && part.hCm <= 800 &&
+        part.color is string && part.color.size() == 7 && part.color.matches('^#[0-9a-fA-F]{6}$') &&
+        part.finish is string && part.finish.size() <= 20 && part.finish in ['matte', 'wood', 'metal', 'glass'];
+    }
+
+    function isValidCustomComponentSpec(spec) {
+      return spec is map &&
+        spec.keys().hasAll(['parts']) &&
+        spec.keys().hasOnly(['summary', 'parts']) &&
+        (!spec.keys().hasAny(['summary']) || (spec.summary is string && spec.summary.size() <= 200)) &&
+        spec.parts is list &&
+        spec.parts.size() >= 1 &&
+        spec.parts.size() <= 32 &&
+        isValidCustomComponentPartSample(spec.parts[0]);
+    }
+
+    function isValidCustomComponent(data, userId, componentId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'name',
+          'category',
+          'prompt',
+          'widthCm',
+          'depthCm',
+          'heightCm',
+          'elevationCm',
+          'defaultPlacement',
+          'spec',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'name',
+          'category',
+          'prompt',
+          'widthCm',
+          'depthCm',
+          'heightCm',
+          'elevationCm',
+          'defaultPlacement',
+          'color',
+          'spec',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id is string && data.id == componentId && data.id.size() >= 1 && data.id.size() <= 80 &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && data.ownerId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.category is string && data.category.size() <= 20 && data.category in ['furniture', 'storage', 'bathroom', 'medical', 'lighting'] &&
+        data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 1000 &&
+        data.widthCm is number && data.widthCm >= 8 && data.widthCm <= 600 &&
+        data.depthCm is number && data.depthCm >= 6 && data.depthCm <= 600 &&
+        data.heightCm is number && data.heightCm >= 4 && data.heightCm <= 400 &&
+        data.elevationCm is number && data.elevationCm >= 0 && data.elevationCm <= 350 &&
+        data.defaultPlacement is string && data.defaultPlacement.size() <= 10 && data.defaultPlacement in ['wall', 'free'] &&
+        (!data.keys().hasAny(['color']) || (data.color is string && data.color.size() == 7 && data.color.matches('^#[0-9a-fA-F]{6}$'))) &&
+        isValidCustomComponentSpec(data.spec) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
@@ -389,6 +463,33 @@ service cloud.firestore {
             'updatedAt'
           ]);
         allow delete: if isValidId(userId) && isValidId(cabinetId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+      }
+
+      match /custom_components/{componentId} {
+        allow get: if isValidId(userId) && isValidId(componentId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(componentId) && isOwner(userId) &&
+          isValidCustomComponent(incoming(), userId, componentId) &&
+          incoming().createdAt == request.time;
+        allow update: if isValidId(userId) && isValidId(componentId) && isOwner(userId) &&
+          isValidCustomComponent(incoming(), userId, componentId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().id == existing().id &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'category',
+            'prompt',
+            'widthCm',
+            'depthCm',
+            'heightCm',
+            'elevationCm',
+            'defaultPlacement',
+            'color',
+            'spec',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(componentId) && isOwner(userId) && existing().ownerId == request.auth.uid;
       }
     }
 

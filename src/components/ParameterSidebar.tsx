@@ -43,8 +43,10 @@ import {
   isCabinetElementKind,
   resolveCabinetSpecForElement,
 } from '../utils/cabinetDesigner';
+import { sanitizeCustomComponentSpec } from '../utils/customComponentDesigner';
 import type {
   CustomCabinetTemplate,
+  CustomComponentTemplate,
   DoorSwing,
   ElementCategoryId,
   ElementKind,
@@ -101,6 +103,9 @@ interface ParameterSidebarProps {
   customCabinets?: CustomCabinetTemplate[];
   onAddCustomCabinet?: (template: CustomCabinetTemplate) => void;
   onOpenCabinetDesigner?: (editElement?: FloorplanElement | null) => void;
+  customComponents?: CustomComponentTemplate[];
+  onAddCustomComponent?: (template: CustomComponentTemplate) => void;
+  onOpenAiComponentStudio?: (editElement?: FloorplanElement | null) => void;
   onCollapseSidebar?: () => void;
 }
 
@@ -129,6 +134,9 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
   customCabinets = [],
   onAddCustomCabinet,
   onOpenCabinetDesigner,
+  customComponents = [],
+  onAddCustomComponent,
+  onOpenAiComponentStudio,
   onCollapseSidebar,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1445,6 +1453,60 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
               </div>
             )}
 
+            {/* AI Custom Component Database Quick Insert & Studio Shortcut */}
+            <div
+              data-testid="sidebar-custom-components"
+              className="p-2.5 rounded-lg border border-indigo-200/80 bg-indigo-50/40 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-indigo-900">
+                  AI 元件資料庫 ({customComponents.length})
+                </span>
+                {onOpenAiComponentStudio && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenAiComponentStudio(null)}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>文字生成元件</span>
+                  </button>
+                )}
+              </div>
+
+              {customComponents.length === 0 ? (
+                <p className="text-[11px] text-indigo-800/80">
+                  尚未儲存 AI 生成元件，可點擊「文字生成元件」用文字敘述建立專屬物件並儲存重用。
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {customComponents
+                    .filter(
+                      (tpl) =>
+                        elementCategoryFilter === 'all' || tpl.category === elementCategoryFilter
+                    )
+                    .map((tpl) => {
+                      const swatch = tpl.color ?? tpl.spec.parts[0]?.color ?? '#6366f1';
+                      return (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => onAddCustomComponent?.(tpl)}
+                          title={`${tpl.name} (${tpl.widthCm}×${tpl.depthCm}×${tpl.heightCm} cm) · ${tpl.prompt}`}
+                          className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-medium bg-white text-slate-800 border border-indigo-300 hover:bg-indigo-50 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full border border-slate-300 shrink-0"
+                            style={{ backgroundColor: swatch }}
+                          />
+                          <span>+ {tpl.name}</span>
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+
             {/* Layer Management Panel */}
             <div
               data-testid="layers-panel"
@@ -1755,11 +1817,23 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                               aria-label={`${el.name} 元件類型`}
                               onChange={(e) => {
                                 const nextKind = e.target.value as ElementKind;
-                                const nextDefs = ELEMENT_KIND_DEFAULTS[nextKind];
                                 updateElement(el.id, {
                                   kind: nextKind,
                                   ...(nextKind === 'door' || nextKind === 'window'
                                     ? { placement: 'wall' }
+                                    : {}),
+                                  ...(nextKind === 'custom_component' && !el.customComponentSpec
+                                    ? {
+                                        customComponentSpec: sanitizeCustomComponentSpec(
+                                          undefined,
+                                          {
+                                            widthCm: el.widthCm,
+                                            depthCm: el.depthCm,
+                                            heightCm: el.heightCm,
+                                          },
+                                          el.color
+                                        ),
+                                      }
                                     : {}),
                                 });
                               }}
@@ -2397,6 +2471,34 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                             >
                               <Wrench className="w-3 h-3" />
                               <span>設計調整</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Custom AI Component Geometry Summary & Studio Shortcut */}
+                      {el.kind === 'custom_component' && (
+                        <div className="p-2 rounded-md border border-indigo-200 bg-indigo-50/50 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-[10.5px] font-semibold text-indigo-900">
+                              AI 自訂幾何元件
+                            </div>
+                            <div className="text-[11px] text-indigo-800 truncate">
+                              {el.customComponentSpec?.parts?.length ?? 1} 個幾何組件 ·{' '}
+                              {el.customComponentSpec?.summary || el.name}
+                            </div>
+                          </div>
+                          {onOpenAiComponentStudio && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenAiComponentStudio(el);
+                              }}
+                              className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-white text-indigo-900 border border-indigo-300 hover:bg-indigo-100 whitespace-nowrap shrink-0"
+                            >
+                              <Sparkles className="w-3 h-3" />
+                              <span>AI 編輯模型</span>
                             </button>
                           )}
                         </div>

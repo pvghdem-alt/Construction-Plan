@@ -26,6 +26,11 @@ import {
   resolveCabinetSpecForElement,
   resolveSinkPositionForSpec,
 } from './cabinetDesigner';
+import {
+  projectCustomComponentElevation2D,
+  projectCustomComponentTopDown2D,
+  sanitizeCustomComponentSpec,
+} from './customComponentDesigner';
 
 function escXml(str: string): string {
   return str
@@ -168,7 +173,8 @@ export function buildFloorplan2DSvgString(
       element.kind === 'panel_light' ||
       element.kind === 'track_light' ||
       element.kind === 'recessed_light' ||
-      element.kind === 'wall_sconce'
+      element.kind === 'wall_sconce' ||
+      element.kind === 'custom_component'
     ) {
       const halfW = pl.clampedWidthCm * 0.5;
       const halfD = element.depthCm * 0.5;
@@ -188,6 +194,7 @@ export function buildFloorplan2DSvgString(
         track_light: element.lightOn !== false ? '#fef3c7' : '#e2e8f0',
         recessed_light: element.lightOn !== false ? '#fef08a' : '#f1f5f9',
         wall_sconce: element.lightOn !== false ? '#ffedd5' : '#f1f5f9',
+        custom_component: '#eef2ff',
       };
       const strokeMap: Record<string, string> = {
         cabinet: '#b45309',
@@ -205,16 +212,48 @@ export function buildFloorplan2DSvgString(
         track_light: element.lightOn !== false ? '#b45309' : '#475569',
         recessed_light: element.lightOn !== false ? '#ca8a04' : '#64748b',
         wall_sconce: element.lightOn !== false ? '#ea580c' : '#64748b',
+        custom_component: '#4338ca',
       };
       const customFill = sanitizeHexColor(element.color);
       const fillHex = customFill || fillMap[element.kind];
       const strokeHex = customFill ? darkenHexColor(customFill, 0.58) : strokeMap[element.kind];
       const textHex = customFill ? getContrastTextColor(customFill) : '#0f172a';
       const dashAttr = element.kind === 'wall_cabinet' ? ` stroke-dasharray="${5 * s} ${3 * s}"` : '';
-      const fillOpacityAttr = element.kind === 'wall_cabinet' ? ' fill-opacity="0.55"' : '';
+      const fillOpacityAttr =
+        element.kind === 'wall_cabinet'
+          ? ' fill-opacity="0.55"'
+          : element.kind === 'custom_component'
+            ? ' fill-opacity="0.3"'
+            : '';
       parts.push(
         `<polygon points="${rectPts(boxCenter.x, boxCenter.y, halfW, halfD)}" fill="${fillHex}"${fillOpacityAttr} stroke="${strokeHex}" stroke-width="${1.8 * s}"${dashAttr} />`
       );
+      if (element.kind === 'custom_component') {
+        const compSpec = sanitizeCustomComponentSpec(
+          element.customComponentSpec,
+          { widthCm: pl.clampedWidthCm, depthCm: element.depthCm, heightCm: element.heightCm },
+          customFill
+        );
+        const topParts = projectCustomComponentTopDown2D(compSpec, pl.clampedWidthCm, element.depthCm);
+        const innerParts: string[] = [];
+        for (const tp of topParts) {
+          const pFill = customFill || tp.color;
+          const pStroke = customFill ? strokeHex : darkenHexColor(pFill, 0.58);
+          const rot = tp.rotDeg ? ` transform="rotate(${tp.rotDeg} ${tp.cx} ${tp.cy})"` : '';
+          if (tp.kind === 'circle') {
+            innerParts.push(
+              `<ellipse cx="${tp.cx}" cy="${tp.cy}" rx="${tp.w * 0.5}" ry="${tp.d * 0.5}"${rot} fill="${pFill}" fill-opacity="${tp.opacity}" stroke="${pStroke}" stroke-width="${1 * s}" />`
+            );
+          } else {
+            innerParts.push(
+              `<rect x="${tp.cx - tp.w * 0.5}" y="${tp.cy - tp.d * 0.5}" width="${tp.w}" height="${tp.d}"${rot} fill="${pFill}" fill-opacity="${tp.opacity}" stroke="${pStroke}" stroke-width="${1 * s}" />`
+            );
+          }
+        }
+        parts.push(
+          `<g transform="matrix(${tangent.x} ${tangent.y} ${facingNormal.x} ${facingNormal.y} ${boxCenter.x} ${boxCenter.y})">${innerParts.join('')}</g>`
+        );
+      }
       if (element.kind === 'sofa') {
         const backDepth = Math.min(element.depthCm * 0.28, halfD * 0.8);
         parts.push(
@@ -555,6 +594,7 @@ export function buildElevationSvgString(
         track_light: { fill: '#fef3c7', stroke: '#334155' },
         recessed_light: { fill: '#fef08a', stroke: '#d97706' },
         wall_sconce: { fill: '#ffedd5', stroke: '#b45309' },
+        custom_component: { fill: '#eef2ff', stroke: '#4338ca', opacity: 0.3 },
       };
       const baseP = palette[f.kind] ?? { fill: '#f1f5f9', stroke: '#475569' };
       const customFill = sanitizeHexColor(f.color);
@@ -565,6 +605,30 @@ export function buildElevationSvgString(
       parts.push(
         `<rect x="${f.sStartCm}" y="${yTop}" width="${fw}" height="${f.heightCm}" fill="${fillHex}" fill-opacity="${baseP.opacity ?? 0.92}" stroke="${strokeHex}" stroke-width="${1.4 * s}"${dashAttr} />`
       );
+      if (f.kind === 'custom_component') {
+        const compSpec = sanitizeCustomComponentSpec(
+          f.customComponentSpec,
+          { widthCm: fw, depthCm: f.depthCm, heightCm: f.heightCm },
+          customFill
+        );
+        const elevParts = projectCustomComponentElevation2D(compSpec, fw, f.heightCm);
+        const midX = (f.sStartCm + f.sEndCm) * 0.5;
+        for (const ep of elevParts) {
+          const epFill = customFill || ep.color;
+          const epStroke = darkenHexColor(epFill, 0.58);
+          const px = midX + ep.cx - ep.wCm * 0.5;
+          const py = -(f.elevationCm + ep.yBottomCm + ep.hCm);
+          if (ep.isRound) {
+            parts.push(
+              `<ellipse cx="${midX + ep.cx}" cy="${py + ep.hCm * 0.5}" rx="${ep.wCm * 0.5}" ry="${ep.hCm * 0.5}" fill="${epFill}" fill-opacity="${ep.opacity}" stroke="${epStroke}" stroke-width="${1 * s}" />`
+            );
+          } else {
+            parts.push(
+              `<rect x="${px}" y="${py}" width="${ep.wCm}" height="${ep.hCm}" fill="${epFill}" fill-opacity="${ep.opacity}" stroke="${epStroke}" stroke-width="${1 * s}" />`
+            );
+          }
+        }
+      }
       if (isCabinetElementKind(f.kind)) {
         const cabSpec = resolveCabinetSpecForElement({
           kind: f.kind,

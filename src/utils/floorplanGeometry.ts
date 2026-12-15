@@ -99,7 +99,7 @@ export const ELEMENT_CATEGORIES: ReadonlyArray<{
   kinds: readonly ElementKind[];
 }> = [
   { id: 'opening', label: '門窗', kinds: ['door', 'window'] },
-  { id: 'furniture', label: '家具', kinds: ['table', 'round_table', 'chair', 'sofa'] },
+  { id: 'furniture', label: '家具', kinds: ['table', 'round_table', 'chair', 'sofa', 'custom_component'] },
   { id: 'storage', label: '廚具櫃體', kinds: ['cabinet', 'wall_cabinet', 'kitchen_counter'] },
   { id: 'bathroom', label: '衛浴設備', kinds: ['toilet', 'urinal', 'shower', 'sink'] },
   { id: 'medical', label: '病房設施', kinds: ['bed', 'bed_curtain'] },
@@ -293,6 +293,15 @@ export const ELEMENT_KIND_DEFAULTS: Record<
     depthCm: 16,
     heightCm: 28,
     elevationCm: 170,
+  },
+  custom_component: {
+    label: 'AI 自訂元件',
+    category: 'furniture',
+    defaultPlacement: 'free',
+    widthCm: 100,
+    depthCm: 60,
+    heightCm: 80,
+    elevationCm: 0,
   },
 };
 
@@ -2252,6 +2261,7 @@ export function computeSectionElevation(
         depthCm: frontDepth,
         ...(el.color ? { color: el.color } : {}),
         ...(el.cabinetSpec ? { cabinetSpec: el.cabinetSpec } : {}),
+        ...(el.customComponentSpec ? { customComponentSpec: el.customComponentSpec } : {}),
       });
     }
   }

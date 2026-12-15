@@ -38,6 +38,7 @@ const KIND_LABELS: Record<ElementKind, string> = {
   track_light: '軌道燈',
   recessed_light: '崁燈',
   wall_sconce: '壁燈',
+  custom_component: 'AI 自訂元件',
 };
 
 export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
