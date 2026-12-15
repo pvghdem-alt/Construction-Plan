@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import {
   buildStarterCabinetPresets,
   computeCabinetCompartmentLayout,
   computeKitchenModularLayout,
   createElementFromCabinetTemplate,
   formatCabinetSpecSummary,
+  getAccessibleKitchenCounterPreset,
   getDefaultCabinetSpec,
   isCabinetSpecInteractable,
   mergeCustomCabinetLibraries,
@@ -13,6 +15,10 @@ import {
   sanitizeCabinetSpec,
   sanitizeCustomCabinetTemplate,
 } from './cabinetDesigner';
+import {
+  applyCabinetPartProgress,
+  buildInteractiveCabinetMesh,
+} from './cabinet3DBuilder';
 import { findNearestSpaceInteractable } from './firstPersonNavigation';
 import { ATTACHED_SKETCH_PRESET } from './samplePresets';
 import { resolveElementPlacements, solveFloorplan } from './floorplanGeometry';
@@ -399,3 +405,100 @@ test('kitchen starter presets spawn and roundtrip through sanitizeSharedProject'
   assert.equal(roundtrip.elements[0].cabinetSpec?.hasUpperCabinets, true);
   assert.equal(roundtrip.elements[0].cabinetSpec?.cornerWingCm, lKitchen.cabinetSpec.cornerWingCm);
 });
+
+test('accessible recessed kitchen preset computes 70/80cm weighted bays, open knee space in 3D, interactive pull-down rack, and survives share roundtrip', () => {
+  const pac = getAccessibleKitchenCounterPreset();
+  assert.equal(pac.id, 'preset-kitchen-accessible-pac');
+  assert.equal(pac.widthCm, 150);
+  assert.equal(pac.depthCm, 60);
+  assert.equal(pac.heightCm, 82);
+  assert.equal(pac.cabinetSpec.upperHeightCm, 80);
+  assert.equal(pac.cabinetSpec.upperDepthCm, 40);
+  assert.equal(pac.cabinetSpec.upperElevationCm, 152);
+  assert.equal(pac.cabinetSpec.hasPullDownRack, true);
+  assert.equal(pac.cabinetSpec.hasFaucetPracticeBoard, true);
+  assert.equal(pac.cabinetSpec.hasCooktop, true);
+  assert.equal(isCabinetSpecInteractable(pac.cabinetSpec), true);
+
+  const layout = computeKitchenModularLayout({
+    widthCm: pac.widthCm,
+    depthCm: pac.depthCm,
+    heightCm: pac.heightCm,
+    baseKind: pac.baseKind,
+    spec: pac.cabinetSpec,
+  });
+  assert.equal(layout.bays.length, 2);
+  assert.equal(layout.bays[0].moduleKind, 'drawers');
+  assert.equal(layout.bays[1].moduleKind, 'knee-space');
+  assert.ok(Math.abs(layout.bays[0].widthM - 0.7) < 1e-4, 'left drawer bay is 70 cm');
+  assert.ok(Math.abs(layout.bays[1].widthM - 0.8) < 1e-4, 'right knee-space bay is 80 cm');
+  assert.equal(layout.upper.hasPullDownRack, true);
+  assert.equal(layout.upper.pullDownBayIndex, 1);
+  assert.ok(Math.abs(layout.sinkXM - layout.bays[1].centerXM) < 1e-4, 'sink centers over knee-space bay');
+
+  const dummyMat = new THREE.MeshBasicMaterial();
+  const edgeMat = new THREE.LineBasicMaterial();
+  const built = buildInteractiveCabinetMesh({
+    elementId: 'pac-1',
+    elementName: pac.name,
+    baseKind: pac.baseKind,
+    widthCm: pac.widthCm,
+    depthCm: pac.depthCm,
+    heightCm: pac.heightCm,
+    spec: pac.cabinetSpec,
+    materials: {
+      bodyMat: dummyMat,
+      interiorMat: dummyMat,
+      doorMat: dummyMat,
+      plinthMat: dummyMat,
+      metalMat: dummyMat,
+      countertopMat: dummyMat,
+      waterMat: dummyMat,
+      cooktopMat: dummyMat,
+      edgeLineMat: edgeMat,
+    },
+  });
+
+  const drawers = built.parts.filter((p) => p.partType === 'drawer');
+  const liftRacks = built.parts.filter((p) => p.partType === 'lift-rack');
+  assert.equal(drawers.length, 2, 'renders 2 drawers in left 70 cm bay');
+  assert.equal(liftRacks.length, 1, 'renders interactive pull-down lift rack in upper right bay');
+
+  applyCabinetPartProgress(liftRacks[0], 1);
+  assert.ok((liftRacks[0].liftRackGroup?.position.y ?? 0) < -0.2, 'pull-down rack lowers on interaction');
+  assert.ok((liftRacks[0].liftRackGroup?.position.z ?? 0) > 0.1, 'pull-down rack pulls forward on interaction');
+
+  // Verify no mesh box occupies floor-level front knee clearance under right bay (x in [0.05..0.68], y < 0.62, z > -0.15)
+  built.group.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const kneeClearTestZone = new THREE.Box3(
+    new THREE.Vector3(0.05, 0.02, -0.15),
+    new THREE.Vector3(0.68, 0.62, 0.25)
+  );
+  let blocked = false;
+  built.group.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      box.setFromObject(obj);
+      if (box.intersectsBox(kneeClearTestZone)) {
+        blocked = true;
+      }
+    }
+  });
+  assert.equal(blocked, false, 'front knee-clearance zone under sink must be completely unobstructed');
+
+  const solved = solveFloorplan(ATTACHED_SKETCH_PRESET);
+  const spawned = createElementFromCabinetTemplate(pac, ATTACHED_SKETCH_PRESET, solved, {
+    selectedEdgeId: ATTACHED_SKETCH_PRESET.edges[0].id,
+  });
+  assert.ok(spawned);
+  const roundtrip = sanitizeSharedProject({
+    ...ATTACHED_SKETCH_PRESET,
+    elements: [spawned],
+  });
+  assert.ok(roundtrip);
+  assert.deepEqual(roundtrip.elements[0].cabinetSpec?.kitchenModules, ['drawers', 'knee-space']);
+  assert.equal(roundtrip.elements[0].cabinetSpec?.hasPullDownRack, true);
+  assert.equal(roundtrip.elements[0].cabinetSpec?.hasFaucetPracticeBoard, true);
+  assert.equal(roundtrip.elements[0].cabinetSpec?.hasCooktop, true);
+});
+

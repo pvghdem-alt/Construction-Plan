@@ -90,7 +90,8 @@ export type KitchenModuleKind =
   | 'single-left'
   | 'single-right'
   | 'corner'
-  | 'open';
+  | 'open'
+  | 'knee-space';
 
 export interface CabinetSpec {
   drawerCount: number;
@@ -102,11 +103,14 @@ export interface CabinetSpec {
   kitchenShape?: KitchenCounterShape;
   cornerWingCm?: number;
   kitchenModules?: KitchenModuleKind[];
+  hasCooktop?: boolean;
   hasUpperCabinets?: boolean;
   upperDoorMode?: CabinetDoorMode;
   upperHeightCm?: number;
   upperDepthCm?: number;
   upperElevationCm?: number;
+  hasPullDownRack?: boolean;
+  hasFaucetPracticeBoard?: boolean;
 }
 
 export interface CustomCabinetTemplate {

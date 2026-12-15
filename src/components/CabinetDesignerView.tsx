@@ -912,6 +912,42 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
                   );
                 })}
               </div>
+              <div className="grid grid-cols-2 gap-1.5 pt-1">
+                <label
+                  className={`flex items-center gap-1.5 px-2 py-1.5 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
+                    draft.spec.hasCooktop
+                      ? 'bg-slate-800 text-white border-slate-800'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-cooktop-checkbox"
+                    checked={Boolean(draft.spec.hasCooktop)}
+                    onChange={(e) => updateSpec({ hasCooktop: e.target.checked })}
+                    className="accent-slate-900 rounded"
+                  />
+                  <span>內嵌式 IH 電磁爐</span>
+                </label>
+                <label
+                  className={`flex items-center gap-1.5 px-2 py-1.5 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
+                    draft.spec.hasFaucetPracticeBoard
+                      ? 'bg-amber-700 text-white border-amber-700'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    data-testid="toggle-practice-board-checkbox"
+                    checked={Boolean(draft.spec.hasFaucetPracticeBoard)}
+                    onChange={(e) =>
+                      updateSpec({ hasFaucetPracticeBoard: e.target.checked })
+                    }
+                    className="accent-amber-700 rounded"
+                  />
+                  <span>水龍頭開關練習面板</span>
+                </label>
+              </div>
             </div>
           )}
 
@@ -1051,6 +1087,31 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
                         />
                       </div>
                     </div>
+                    <label
+                      className={`flex items-center justify-between px-2 py-1 rounded border text-[11px] font-medium cursor-pointer transition-colors ${
+                        draft.spec.hasPullDownRack
+                          ? 'bg-orange-700 text-white border-orange-700'
+                          : 'bg-white text-slate-700 border-orange-200 hover:bg-orange-50'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <input
+                          type="checkbox"
+                          data-testid="toggle-pull-down-rack-checkbox"
+                          checked={Boolean(draft.spec.hasPullDownRack)}
+                          onChange={(e) => updateSpec({ hasPullDownRack: e.target.checked })}
+                          className="accent-orange-600 rounded"
+                        />
+                        <span>手拉式升降吊櫃系統</span>
+                      </span>
+                      <span
+                        className={`text-[10px] ${
+                          draft.spec.hasPullDownRack ? 'text-orange-100' : 'text-slate-400'
+                        }`}
+                      >
+                        含下拉瀝水籃
+                      </span>
+                    </label>
                   </div>
                 )}
               </div>

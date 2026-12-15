@@ -1384,22 +1384,33 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               const sinkW = Math.min(modular.sinkWidthM * 100, 56);
               const sinkD = element.depthCm * 0.62;
               const sinkCx = modular.sinkXM * 100;
+              const hasKneeSpace = modular.bays.some((b) => b.moduleKind === 'knee-space');
+              const nonKneeBay = modular.bays.find((b) => b.moduleKind !== 'knee-space');
               const hasCounterCooktop =
-                showCooktop ||
-                (pl.clampedWidthCm >= 155 &&
-                  (modular.sinkPosition === 'left' || modular.sinkPosition === 'right'));
-              const stoveW = Math.min(pl.clampedWidthCm * 0.28, 62);
+                cabSpec.hasCooktop !== undefined
+                  ? cabSpec.hasCooktop
+                  : showCooktop ||
+                    (pl.clampedWidthCm >= 155 &&
+                      (modular.sinkPosition === 'left' || modular.sinkPosition === 'right'));
+              const stoveW = Math.min(
+                hasKneeSpace && nonKneeBay
+                  ? nonKneeBay.widthM * 100 * 0.72
+                  : pl.clampedWidthCm * 0.28,
+                60
+              );
               const stoveD = element.depthCm * 0.66;
               const stoveCx =
-                modular.sinkPosition === 'right'
-                  ? Math.max(
-                      -halfW + stoveW * 0.65,
-                      modular.kitchenShape === 'l-left' ? -halfW + element.depthCm + 38 : -pl.clampedWidthCm * 0.28
-                    )
-                  : Math.min(
-                      halfW - stoveW * 0.65,
-                      modular.kitchenShape === 'l-right' ? halfW - element.depthCm - 38 : pl.clampedWidthCm * 0.28
-                    );
+                hasKneeSpace && nonKneeBay
+                  ? nonKneeBay.centerXM * 100
+                  : modular.sinkPosition === 'right'
+                    ? Math.max(
+                        -halfW + stoveW * 0.65,
+                        modular.kitchenShape === 'l-left' ? -halfW + element.depthCm + 38 : -pl.clampedWidthCm * 0.28
+                      )
+                    : Math.min(
+                        halfW - stoveW * 0.65,
+                        modular.kitchenShape === 'l-right' ? halfW - element.depthCm - 38 : pl.clampedWidthCm * 0.28
+                      );
 
               const lPath =
                 modular.kitchenShape === 'l-left'
@@ -1454,6 +1465,40 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                         strokeWidth={(isSelected ? 2.5 : 1.8) * s}
                       />
                     )}
+                    {/* Wheelchair knee-space recessed opening CAD dashed overlay */}
+                    {modular.bays
+                      .filter((b) => b.moduleKind === 'knee-space')
+                      .map((b) => {
+                        const bw = b.widthM * 100;
+                        const bx = b.centerXM * 100 - bw * 0.5;
+                        return (
+                          <g key={`knee-${b.index}`}>
+                            <rect
+                              x={bx + 2}
+                              y={-halfD + 4}
+                              width={Math.max(8, bw - 4)}
+                              height={Math.max(10, element.depthCm - 6)}
+                              fill="#ffffff"
+                              fillOpacity="0.45"
+                              stroke="#0284c7"
+                              strokeWidth={1.1 * s}
+                              strokeDasharray={`${4 * s} ${2.5 * s}`}
+                            />
+                            <text
+                              x={b.centerXM * 100}
+                              y={halfD - 7 * s}
+                              textAnchor="middle"
+                              dominantBaseline="central"
+                              fill="#0369a1"
+                              fontSize={6.5 * s}
+                              fontWeight="600"
+                              className="font-sans pointer-events-none"
+                            >
+                              下凹輪椅空間
+                            </text>
+                          </g>
+                        );
+                      })}
                     {/* Back wall lip */}
                     <line
                       x1={-halfW}
@@ -1464,10 +1509,10 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                       strokeOpacity="0.4"
                       strokeWidth={1.2 * s}
                     />
-                    {/* Modular bay front divider ticks */}
+                    {/* Modular bay front divider ticks (respecting weighted bay widths) */}
                     {modular.bays.length > 1 &&
-                      Array.from({ length: modular.bays.length - 1 }, (_, idx) => {
-                        const divX = -halfW + (pl.clampedWidthCm / modular.bays.length) * (idx + 1);
+                      modular.bays.slice(0, -1).map((b, idx) => {
+                        const divX = b.centerXM * 100 + b.widthM * 50;
                         return (
                           <line
                             key={idx}
@@ -1556,17 +1601,36 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                           strokeDasharray={`${5 * s} ${3 * s}`}
                         />
                       ) : (
-                        <rect
-                          x={-halfW}
-                          y={-halfD}
-                          width={pl.clampedWidthCm}
-                          height={upperDepthCm}
-                          fill="#ffedd5"
-                          fillOpacity="0.22"
-                          stroke="#c2410c"
-                          strokeWidth={1.2 * s}
-                          strokeDasharray={`${5 * s} ${3 * s}`}
-                        />
+                        <>
+                          <rect
+                            x={-halfW}
+                            y={-halfD}
+                            width={pl.clampedWidthCm}
+                            height={upperDepthCm}
+                            fill="#ffedd5"
+                            fillOpacity="0.22"
+                            stroke="#c2410c"
+                            strokeWidth={1.2 * s}
+                            strokeDasharray={`${5 * s} ${3 * s}`}
+                          />
+                          {modular.upper.hasPullDownRack &&
+                            modular.upper.pullDownBayIndex !== null &&
+                            modular.bays[modular.upper.pullDownBayIndex] && (
+                              <rect
+                                x={
+                                  modular.bays[modular.upper.pullDownBayIndex].centerXM * 100 -
+                                  modular.bays[modular.upper.pullDownBayIndex].widthM * 42
+                                }
+                                y={-halfD + 4}
+                                width={modular.bays[modular.upper.pullDownBayIndex].widthM * 84}
+                                height={Math.max(8, upperDepthCm - 8)}
+                                fill="none"
+                                stroke="#64748b"
+                                strokeWidth={1 * s}
+                                strokeDasharray={`${3 * s} ${2 * s}`}
+                              />
+                            )}
+                        </>
                       ))}
                     {cabSpec.doorMode === 'double' && modular.bays.length <= 1 && (
                       <line

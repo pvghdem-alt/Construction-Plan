@@ -36,10 +36,12 @@ import {
   Disc,
   Wrench,
   PanelLeftClose,
+  Accessibility,
 } from 'lucide-react';
 import { isLightingElementKind } from '../utils/firstPersonNavigation';
 import {
   formatCabinetSpecSummary,
+  getAccessibleKitchenCounterPreset,
   isCabinetElementKind,
   resolveCabinetSpecForElement,
 } from '../utils/cabinetDesigner';
@@ -1393,15 +1395,31 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                     ELEMENT_KIND_DEFAULTS[btn.kind].category === elementCategoryFilter
                 )
                 .map((btn) => (
-                  <button
-                    key={btn.kind}
-                    type="button"
-                    onClick={() => addElement(btn.kind)}
-                    className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${btn.cls}`}
-                  >
-                    {btn.icon}
-                    <span>{btn.label}</span>
-                  </button>
+                  <React.Fragment key={btn.kind}>
+                    <button
+                      type="button"
+                      onClick={() => addElement(btn.kind)}
+                      className={`flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${btn.cls}`}
+                    >
+                      {btn.icon}
+                      <span>{btn.label}</span>
+                    </button>
+                    {btn.kind === 'kitchen_counter' && onAddCustomCabinet && (
+                      <button
+                        type="button"
+                        data-testid="add-accessible-kitchen-btn"
+                        onClick={() => {
+                          onAddCustomCabinet(getAccessibleKitchenCounterPreset());
+                          setActiveTab('elements');
+                        }}
+                        title="新增 150×60×82cm 無障礙下凹式流理台（含輪椅容納區、淺槽、手拉升降吊櫃與開關練習板）"
+                        className="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 bg-amber-50 text-amber-900 border-amber-400 hover:bg-amber-100"
+                      >
+                        <Accessibility className="w-3.5 h-3.5" />
+                        <span>+ 無障礙下凹流理台</span>
+                      </button>
+                    )}
+                  </React.Fragment>
                 ))}
             </div>
 

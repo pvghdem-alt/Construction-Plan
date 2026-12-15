@@ -31,7 +31,6 @@ import {
   computeKitchenModularLayout,
   isCabinetElementKind,
   resolveCabinetSpecForElement,
-  resolveSinkPositionForSpec,
 } from '../utils/cabinetDesigner';
 import {
   projectCustomComponentElevation2D,
@@ -480,26 +479,34 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                       const drawerZoneH = f.heightCm * drawerRatio;
                       const upperH = Math.max(0, f.heightCm - drawerZoneH);
                       const yDrawerTop = yTop + upperH;
-                      const sinkPos = resolveSinkPositionForSpec(
-                        cabSpec,
-                        f.kind === 'kitchen_counter' && !f.cabinetSpec
-                      );
                       const sinkOffsetX =
-                        sinkPos === 'left'
-                          ? f.sStartCm + fw * 0.25
-                          : sinkPos === 'right'
-                            ? f.sEndCm - fw * 0.25
-                            : midX;
+                        modular.sinkPosition !== 'none'
+                          ? midX + modular.sinkXM * 100
+                          : midX;
                       const hasModularBays = Boolean(
                         cabSpec.kitchenModules && cabSpec.kitchenModules.length > 0
                       );
+                      const hasKneeSpace = modular.bays.some((b) => b.moduleKind === 'knee-space');
+                      const nonKneeBay = modular.bays.find((b) => b.moduleKind !== 'knee-space');
+                      const showCooktop =
+                        f.kind === 'kitchen_counter' &&
+                        (cabSpec.hasCooktop !== undefined
+                          ? cabSpec.hasCooktop
+                          : !f.cabinetSpec && fw >= 120);
+                      const cooktopCx =
+                        hasKneeSpace && nonKneeBay
+                          ? midX + nonKneeBay.centerXM * 100
+                          : modular.sinkPosition === 'right'
+                            ? f.sStartCm + fw * 0.25
+                            : f.sEndCm - fw * 0.25;
+
                       return (
                         <>
                           {hasModularBays
                             ? modular.bays.map((bay, bIdx) => {
-                                const bxStart = f.sStartCm + (fw / modular.bays.length) * bIdx;
-                                const bxW = fw / modular.bays.length;
-                                const bxMid = bxStart + bxW * 0.5;
+                                const bxW = bay.widthM * 100;
+                                const bxStart = midX + bay.centerXM * 100 - bxW * 0.5;
+                                const bxMid = midX + bay.centerXM * 100;
                                 return (
                                   <React.Fragment key={bIdx}>
                                     {bIdx > 0 && (
@@ -513,9 +520,51 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                                         strokeWidth={1.1 * s}
                                       />
                                     )}
-                                    {bay.moduleKind === 'drawers' &&
-                                      Array.from({ length: 3 }, (_, dIdx) => {
-                                        const perH = (f.heightCm - 8) / 3;
+                                    {bay.moduleKind === 'knee-space' && (() => {
+                                      const apronCm = Math.max(10, Math.min(18, f.heightCm - 68));
+                                      const kneeCutY = yTop + apronCm;
+                                      const kneeCutH = Math.max(20, f.heightCm - apronCm);
+                                      const cheekPad = Math.min(3, bxW * 0.05);
+                                      const innerX = bxStart + cheekPad;
+                                      const innerW = Math.max(12, bxW - cheekPad * 2);
+                                      const bowlW = Math.min(innerW * 0.72, 54);
+                                      const bowlX = bxMid - bowlW * 0.5;
+                                      return (
+                                        <g>
+                                          <rect
+                                            x={innerX}
+                                            y={kneeCutY}
+                                            width={innerW}
+                                            height={kneeCutH}
+                                            fill="#f8fafc"
+                                            fillOpacity="0.92"
+                                            stroke={strokeHex}
+                                            strokeWidth={1.1 * s}
+                                          />
+                                          <rect
+                                            x={bowlX}
+                                            y={kneeCutY}
+                                            width={bowlW}
+                                            height={5.5}
+                                            rx={2}
+                                            fill="#cbd5e1"
+                                            stroke="#64748b"
+                                            strokeWidth={0.9 * s}
+                                          />
+                                          <path
+                                            d={`M ${bxMid} ${kneeCutY + 5.5} L ${bxMid} ${kneeCutY + 15} Q ${bxMid} ${kneeCutY + 20} ${bxMid + 5} ${kneeCutY + 18} L ${bxMid + 5} ${kneeCutY + kneeCutH}`}
+                                            fill="none"
+                                            stroke="#64748b"
+                                            strokeWidth={1.3 * s}
+                                            strokeDasharray={`${2.5 * s} ${1.5 * s}`}
+                                          />
+                                        </g>
+                                      );
+                                    })()}
+                                    {bay.moduleKind === 'drawers' && (() => {
+                                      const dCount = cabSpec.drawerCount === 2 ? 2 : 3;
+                                      return Array.from({ length: dCount }, (_, dIdx) => {
+                                        const perH = (f.heightCm - 8) / dCount;
                                         const ly = yTop + 6 + perH * dIdx;
                                         return (
                                           <React.Fragment key={dIdx}>
@@ -542,7 +591,8 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                                             />
                                           </React.Fragment>
                                         );
-                                      })}
+                                      });
+                                    })()}
                                     {(bay.moduleKind === 'double-door' ||
                                       bay.moduleKind === 'corner') && (
                                       <line
@@ -638,7 +688,7 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                                   )}
                               </>
                             )}
-                          {cabSpec.hasSink && (
+                          {cabSpec.hasSink && modular.sinkPosition !== 'none' && (
                             <>
                               <line
                                 x1={f.sStartCm}
@@ -657,10 +707,65 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                               />
                             </>
                           )}
+                          {showCooktop && (
+                            <rect
+                              x={cooktopCx - 20}
+                              y={yTop - 2}
+                              width={40}
+                              height={2.5}
+                              rx={0.8}
+                              fill="#1e293b"
+                            />
+                          )}
+                          {cabSpec.hasFaucetPracticeBoard && (() => {
+                            const pbW = Math.min(40, fw * 0.28);
+                            const pbH = 14;
+                            const pbCx =
+                              hasKneeSpace && nonKneeBay
+                                ? midX + nonKneeBay.centerXM * 100
+                                : midX;
+                            const pbY = yTop - 36;
+                            return (
+                              <g>
+                                <rect
+                                  x={pbCx - pbW * 0.5}
+                                  y={pbY}
+                                  width={pbW}
+                                  height={pbH}
+                                  rx={1.5}
+                                  fill="#fef3c7"
+                                  stroke={strokeHex}
+                                  strokeWidth={1 * s}
+                                />
+                                {[-pbW * 0.28, 0, pbW * 0.28].map((dx, idx) => (
+                                  <circle
+                                    key={idx}
+                                    cx={pbCx + dx}
+                                    cy={pbY + pbH * 0.55}
+                                    r={2 * s}
+                                    fill="#cbd5e1"
+                                    stroke="#475569"
+                                    strokeWidth={0.8 * s}
+                                  />
+                                ))}
+                              </g>
+                            );
+                          })()}
                           {modular.upper.enabled && (() => {
                             const upperHCm = modular.upper.heightM * 100;
                             const upperElevCm = modular.upper.elevationM * 100;
                             const uyTop = -(upperElevCm + upperHCm);
+                            const alignedBays =
+                              modular.upper.hasPullDownRack &&
+                              modular.upper.bayCount === modular.bays.length
+                                ? modular.bays.map((b) => ({
+                                    x: midX + (b.centerXM - b.widthM * 0.5) * 100,
+                                    w: b.widthM * 100,
+                                  }))
+                                : Array.from({ length: modular.upper.bayCount }, (_, i) => {
+                                    const uw = fw / modular.upper.bayCount;
+                                    return { x: f.sStartCm + uw * i, w: uw };
+                                  });
                             return (
                               <g>
                                 <rect
@@ -674,18 +779,68 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                                   strokeWidth={1.3 * s}
                                   strokeDasharray={`${5 * s} ${3 * s}`}
                                 />
-                                {Array.from({ length: Math.max(0, modular.upper.bayCount - 1) }, (_, uIdx) => (
+                                {alignedBays.slice(1).map((ub, uIdx) => (
                                   <line
                                     key={uIdx}
-                                    x1={f.sStartCm + (fw / modular.upper.bayCount) * (uIdx + 1)}
+                                    x1={ub.x}
                                     y1={uyTop}
-                                    x2={f.sStartCm + (fw / modular.upper.bayCount) * (uIdx + 1)}
+                                    x2={ub.x}
                                     y2={uyTop + upperHCm}
                                     stroke="#c2410c"
                                     strokeOpacity="0.55"
                                     strokeWidth={1 * s}
                                   />
                                 ))}
+                                {modular.upper.hasPullDownRack &&
+                                  modular.upper.pullDownBayIndex !== null &&
+                                  alignedBays[modular.upper.pullDownBayIndex] &&
+                                  (() => {
+                                    const rackBay = alignedBays[modular.upper.pullDownBayIndex!];
+                                    const splitY = uyTop + upperHCm * 0.36;
+                                    const rx = rackBay.x + 5;
+                                    const rw = Math.max(12, rackBay.w - 10);
+                                    const rackBot = uyTop + upperHCm - 2;
+                                    return (
+                                      <g>
+                                        <line
+                                          x1={rackBay.x}
+                                          y1={splitY}
+                                          x2={rackBay.x + rackBay.w}
+                                          y2={splitY}
+                                          stroke="#c2410c"
+                                          strokeOpacity="0.7"
+                                          strokeWidth={1.1 * s}
+                                        />
+                                        <rect
+                                          x={rx}
+                                          y={splitY + 3}
+                                          width={rw}
+                                          height={Math.max(12, rackBot - splitY - 5)}
+                                          fill="#f8fafc"
+                                          fillOpacity="0.85"
+                                          stroke="#475569"
+                                          strokeWidth={1.1 * s}
+                                        />
+                                        <line
+                                          x1={rx + 2}
+                                          y1={splitY + (rackBot - splitY) * 0.45}
+                                          x2={rx + rw - 2}
+                                          y2={splitY + (rackBot - splitY) * 0.45}
+                                          stroke="#64748b"
+                                          strokeWidth={1 * s}
+                                        />
+                                        <line
+                                          x1={rx + 2}
+                                          y1={rackBot + 3.5}
+                                          x2={rx + rw - 2}
+                                          y2={rackBot + 3.5}
+                                          stroke="#334155"
+                                          strokeWidth={1.6 * s}
+                                          strokeLinecap="round"
+                                        />
+                                      </g>
+                                    );
+                                  })()}
                               </g>
                             );
                           })()}
@@ -788,18 +943,44 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                       })}
                     </>
                   )}
-                  <text
-                    x={visMidX}
-                    y={yTop + f.heightCm * 0.5}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fill={textColor}
-                    fontSize={8.5 * s}
-                    fontWeight="600"
-                    className="pointer-events-none"
-                  >
-                    {f.name}
-                  </text>
+                  {(() => {
+                    const labelMod =
+                      f.kind === 'kitchen_counter'
+                        ? computeKitchenModularLayout({
+                            widthCm: fw,
+                            depthCm: f.depthCm,
+                            heightCm: f.heightCm,
+                            baseKind: f.kind,
+                            spec: resolveCabinetSpecForElement({
+                              kind: f.kind,
+                              widthCm: fw,
+                              cabinetSpec: f.cabinetSpec,
+                            }),
+                          })
+                        : null;
+                    const isAccessibleElev =
+                      labelMod !== null &&
+                      labelMod.bays.some((b) => b.moduleKind === 'knee-space');
+                    const labelY = isAccessibleElev
+                      ? labelMod.upper.enabled
+                        ? -((labelMod.upper.elevationM + labelMod.upper.heightM) * 100) - 9 * s
+                        : yTop + f.heightCm - 9 * s
+                      : yTop + f.heightCm * 0.5;
+                    return (
+                      <text
+                        x={visMidX}
+                        y={labelY}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fill={isAccessibleElev ? '#1e293b' : textColor}
+                        fontSize={8.5 * s}
+                        fontWeight="600"
+                        className="pointer-events-none"
+                      >
+                        {f.name}
+                      </text>
+                    );
+                  })()}
                 </g>
               );
             }

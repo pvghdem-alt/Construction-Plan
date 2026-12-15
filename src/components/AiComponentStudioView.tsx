@@ -257,7 +257,7 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
     setGenerateError(null);
     setIsGenerating(true);
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 45000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 55000);
     try {
       const payload: Record<string, unknown> = {
         prompt: trimmed,
@@ -315,7 +315,7 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
       setSelectedPartId(sanitized.spec.parts[0]?.id ?? null);
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
-        setGenerateError('AI 生成元件連線逾時（超過 45 秒），請稍後再試或簡化元件描述。');
+        setGenerateError('AI 生成元件連線逾時（超過 55 秒），請稍後再試或簡化元件描述。');
       } else {
         setGenerateError('無法連線至 AI 生成伺服器，請確認網路或伺服器狀態。');
       }

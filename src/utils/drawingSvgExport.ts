@@ -24,7 +24,6 @@ import {
   computeKitchenModularLayout,
   isCabinetElementKind,
   resolveCabinetSpecForElement,
-  resolveSinkPositionForSpec,
 } from './cabinetDesigner';
 import {
   projectCustomComponentElevation2D,
@@ -267,16 +266,30 @@ export function buildFloorplan2DSvgString(
       }
       if (isCabinetElementKind(element.kind)) {
         const cabSpec = resolveCabinetSpecForElement(element);
-        const sPos = resolveSinkPositionForSpec(cabSpec, element.kind === 'kitchen_counter' && !element.cabinetSpec);
-        if (cabSpec.hasSink && sPos !== 'none') {
-          const sinkW = Math.min(pl.clampedWidthCm * 0.35, 52);
+        const modPlan = computeKitchenModularLayout({
+          widthCm: pl.clampedWidthCm,
+          depthCm: element.depthCm,
+          heightCm: element.heightCm,
+          baseKind: element.kind,
+          spec: cabSpec,
+          includeCooktopIfKitchenDefault: element.kind === 'kitchen_counter' && !element.cabinetSpec,
+        });
+        for (const bay of modPlan.bays) {
+          if (bay.moduleKind !== 'knee-space') continue;
+          const bw = bay.widthM * 100;
+          parts.push(
+            `<polygon points="${rectPts(
+              boxCenter.x + tangent.x * (bay.centerXM * 100),
+              boxCenter.y + tangent.y * (bay.centerXM * 100),
+              Math.max(4, bw * 0.5 - 2),
+              Math.max(4, halfD - 3)
+            )}" fill="#ffffff" fill-opacity="0.45" stroke="#0284c7" stroke-width="${1.1 * s}" stroke-dasharray="${4 * s} ${2.5 * s}" />`
+          );
+        }
+        if (cabSpec.hasSink && modPlan.sinkPosition !== 'none') {
+          const sinkW = Math.min(modPlan.sinkWidthM * 100, 52);
           const sinkD = Math.min(element.depthCm * 0.56, 34);
-          const shiftX =
-            sPos === 'left'
-              ? -pl.clampedWidthCm * 0.25
-              : sPos === 'right'
-                ? pl.clampedWidthCm * 0.25
-                : 0;
+          const shiftX = modPlan.sinkXM * 100;
           parts.push(
             `<polygon points="${rectPts(
               boxCenter.x + tangent.x * shiftX,
@@ -629,58 +642,96 @@ export function buildElevationSvgString(
           }
         }
       }
+      let elevLabelY = yTop + f.heightCm * 0.5;
+      let elevLabelColor = textHex;
       if (isCabinetElementKind(f.kind)) {
         const cabSpec = resolveCabinetSpecForElement({
           kind: f.kind,
           widthCm: fw,
           cabinetSpec: f.cabinetSpec,
         });
-        const hasUpper =
-          cabSpec.doorMode !== 'none' || cabSpec.shelfCount > 0 || cabSpec.hasHangingRod;
-        const drawerRatio =
-          cabSpec.drawerCount > 0
-            ? Math.min(hasUpper ? 0.54 : 0.9, cabSpec.drawerCount * 0.16)
-            : 0;
-        const drawerZoneH = f.heightCm * drawerRatio;
-        const upperH = Math.max(0, f.heightCm - drawerZoneH);
-        const yDrawerTop = yTop + upperH;
-        const midX = (f.sStartCm + f.sEndCm) * 0.5;
-        if (cabSpec.drawerCount > 0) {
-          for (let dIdx = 0; dIdx < cabSpec.drawerCount; dIdx++) {
-            const perH = drawerZoneH / cabSpec.drawerCount;
-            const lineY = yDrawerTop + perH * dIdx;
-            parts.push(
-              `<line x1="${f.sStartCm}" y1="${lineY}" x2="${f.sEndCm}" y2="${lineY}" stroke="${strokeHex}" stroke-opacity="0.5" stroke-width="${1 * s}" />`
-            );
-          }
-        }
-        if (upperH > 12 && cabSpec.doorMode === 'double') {
-          parts.push(
-            `<line x1="${midX}" y1="${yTop + 4 * s}" x2="${midX}" y2="${yTop + upperH - 3 * s}" stroke="${strokeHex}" stroke-opacity="0.5" stroke-width="${1 * s}" />`
-          );
-        }
-        if (cabSpec.hasSink) {
-          const sPos = resolveSinkPositionForSpec(
-            cabSpec,
-            f.kind === 'kitchen_counter' && !f.cabinetSpec
-          );
-          const sx =
-            sPos === 'left'
-              ? f.sStartCm + fw * 0.25
-              : sPos === 'right'
-                ? f.sEndCm - fw * 0.25
-                : midX;
-          parts.push(
-            `<path d="M ${sx} ${yTop} L ${sx} ${yTop - 16 * s} Q ${sx} ${yTop - 22 * s} ${sx + 8 * s} ${yTop - 18 * s}" fill="none" stroke="#475569" stroke-width="${1.6 * s}" stroke-linecap="round" />`
-          );
-        }
         const modularElev = computeKitchenModularLayout({
           widthCm: fw,
           depthCm: f.depthCm,
           heightCm: f.heightCm,
           baseKind: f.kind,
           spec: cabSpec,
+          includeCooktopIfKitchenDefault: f.kind === 'kitchen_counter' && !f.cabinetSpec,
         });
+        const midX = (f.sStartCm + f.sEndCm) * 0.5;
+        const hasKneeSpace = modularElev.bays.some((b) => b.moduleKind === 'knee-space');
+        const nonKneeBay = modularElev.bays.find((b) => b.moduleKind !== 'knee-space');
+        const hasModularBays = Boolean(cabSpec.kitchenModules && cabSpec.kitchenModules.length > 0);
+        if (hasModularBays) {
+          modularElev.bays.forEach((bay, bIdx) => {
+            const bxW = bay.widthM * 100;
+            const bxStart = midX + bay.centerXM * 100 - bxW * 0.5;
+            const bxMid = midX + bay.centerXM * 100;
+            if (bIdx > 0) {
+              parts.push(
+                `<line x1="${bxStart}" y1="${yTop + 4 * s}" x2="${bxStart}" y2="${yTop + f.heightCm}" stroke="${strokeHex}" stroke-opacity="0.55" stroke-width="${1.1 * s}" />`
+              );
+            }
+            if (bay.moduleKind === 'knee-space') {
+              const apronCm = Math.max(10, Math.min(18, f.heightCm - 68));
+              const kneeCutY = yTop + apronCm;
+              const kneeCutH = Math.max(20, f.heightCm - apronCm);
+              const cheekPad = Math.min(3, bxW * 0.05);
+              parts.push(
+                `<rect x="${bxStart + cheekPad}" y="${kneeCutY}" width="${Math.max(12, bxW - cheekPad * 2)}" height="${kneeCutH}" fill="#f8fafc" fill-opacity="0.92" stroke="${strokeHex}" stroke-width="${1.1 * s}" />`
+              );
+              parts.push(
+                `<path d="M ${bxMid} ${kneeCutY + 5} L ${bxMid} ${kneeCutY + 15} Q ${bxMid} ${kneeCutY + 20} ${bxMid + 5} ${kneeCutY + 18} L ${bxMid + 5} ${kneeCutY + kneeCutH}" fill="none" stroke="#64748b" stroke-width="${1.2 * s}" stroke-dasharray="${2.5 * s} ${1.5 * s}" />`
+              );
+            } else if (bay.moduleKind === 'drawers') {
+              const dCount = cabSpec.drawerCount === 2 ? 2 : 3;
+              const perH = (f.heightCm - 8) / dCount;
+              for (let dIdx = 1; dIdx < dCount; dIdx++) {
+                const ly = yTop + 6 + perH * dIdx;
+                parts.push(
+                  `<line x1="${bxStart}" y1="${ly}" x2="${bxStart + bxW}" y2="${ly}" stroke="${strokeHex}" stroke-opacity="0.45" stroke-width="${1 * s}" />`
+                );
+              }
+            }
+          });
+        } else {
+          const hasUpper =
+            cabSpec.doorMode !== 'none' || cabSpec.shelfCount > 0 || cabSpec.hasHangingRod;
+          const drawerRatio =
+            cabSpec.drawerCount > 0
+              ? Math.min(hasUpper ? 0.54 : 0.9, cabSpec.drawerCount * 0.16)
+              : 0;
+          const drawerZoneH = f.heightCm * drawerRatio;
+          const upperH = Math.max(0, f.heightCm - drawerZoneH);
+          const yDrawerTop = yTop + upperH;
+          if (cabSpec.drawerCount > 0) {
+            for (let dIdx = 0; dIdx < cabSpec.drawerCount; dIdx++) {
+              const perH = drawerZoneH / cabSpec.drawerCount;
+              const lineY = yDrawerTop + perH * dIdx;
+              parts.push(
+                `<line x1="${f.sStartCm}" y1="${lineY}" x2="${f.sEndCm}" y2="${lineY}" stroke="${strokeHex}" stroke-opacity="0.5" stroke-width="${1 * s}" />`
+              );
+            }
+          }
+          if (upperH > 12 && cabSpec.doorMode === 'double') {
+            parts.push(
+              `<line x1="${midX}" y1="${yTop + 4 * s}" x2="${midX}" y2="${yTop + upperH - 3 * s}" stroke="${strokeHex}" stroke-opacity="0.5" stroke-width="${1 * s}" />`
+            );
+          }
+        }
+        if (cabSpec.hasSink && modularElev.sinkPosition !== 'none') {
+          const sx = midX + modularElev.sinkXM * 100;
+          parts.push(
+            `<path d="M ${sx} ${yTop} L ${sx} ${yTop - 16 * s} Q ${sx} ${yTop - 22 * s} ${sx + 8 * s} ${yTop - 18 * s}" fill="none" stroke="#475569" stroke-width="${1.6 * s}" stroke-linecap="round" />`
+          );
+        }
+        if (cabSpec.hasFaucetPracticeBoard) {
+          const pbW = Math.min(40, fw * 0.28);
+          const pbCx = hasKneeSpace && nonKneeBay ? midX + nonKneeBay.centerXM * 100 : midX;
+          parts.push(
+            `<rect x="${pbCx - pbW * 0.5}" y="${yTop - 36}" width="${pbW}" height="14" rx="1.5" fill="#fef3c7" stroke="${strokeHex}" stroke-width="${1 * s}" />`
+          );
+        }
         if (modularElev.upper.enabled) {
           const uH = modularElev.upper.heightM * 100;
           const uElev = modularElev.upper.elevationM * 100;
@@ -688,10 +739,29 @@ export function buildElevationSvgString(
           parts.push(
             `<rect x="${f.sStartCm}" y="${uyTop}" width="${fw}" height="${uH}" fill="#ffedd5" fill-opacity="0.72" stroke="#c2410c" stroke-width="${1.3 * s}" stroke-dasharray="${5 * s} ${3 * s}" />`
           );
+          if (
+            modularElev.upper.hasPullDownRack &&
+            modularElev.upper.pullDownBayIndex !== null &&
+            modularElev.bays[modularElev.upper.pullDownBayIndex]
+          ) {
+            const rb = modularElev.bays[modularElev.upper.pullDownBayIndex];
+            const rx = midX + (rb.centerXM - rb.widthM * 0.5) * 100 + 5;
+            const rw = Math.max(12, rb.widthM * 100 - 10);
+            const splitY = uyTop + uH * 0.36;
+            parts.push(
+              `<rect x="${rx}" y="${splitY + 3}" width="${rw}" height="${Math.max(12, uH * 0.64 - 5)}" fill="#f8fafc" fill-opacity="0.85" stroke="#475569" stroke-width="${1.1 * s}" />`
+            );
+          }
+        }
+        if (hasKneeSpace) {
+          elevLabelY = modularElev.upper.enabled
+            ? -((modularElev.upper.elevationM + modularElev.upper.heightM) * 100) - 9 * s
+            : yTop + f.heightCm - 9 * s;
+          elevLabelColor = '#1e293b';
         }
       }
       parts.push(
-        `<text x="${visMidX}" y="${yTop + f.heightCm * 0.5}" text-anchor="middle" dominant-baseline="central" fill="${textHex}" font-size="${8.5 * s}" font-weight="600">${escXml(f.name)}</text>`
+        `<text x="${visMidX}" y="${elevLabelY}" text-anchor="middle" dominant-baseline="central" fill="${elevLabelColor}" font-size="${8.5 * s}" font-weight="600">${escXml(f.name)}</text>`
       );
       continue;
     }

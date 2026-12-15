@@ -52,6 +52,7 @@ export const ALLOWED_KITCHEN_MODULE_KINDS: ReadonlyArray<KitchenModuleKind> = [
   'single-right',
   'corner',
   'open',
+  'knee-space',
 ];
 
 export const KITCHEN_MODULE_LABELS: Record<KitchenModuleKind, string> = {
@@ -61,6 +62,7 @@ export const KITCHEN_MODULE_LABELS: Record<KitchenModuleKind, string> = {
   'single-right': '單開(右)',
   corner: '轉角L櫃',
   open: '開放層架',
+  'knee-space': '無障礙下凹空間',
 };
 
 export const KITCHEN_SINK_POSITION_LABELS: Record<KitchenSinkPosition, string> = {
@@ -200,6 +202,14 @@ export function sanitizeCabinetSpec(
     }
   }
 
+  if (typeof obj.hasCooktop === 'boolean') {
+    out.hasCooktop = obj.hasCooktop;
+  }
+
+  if (obj.hasFaucetPracticeBoard === true) {
+    out.hasFaucetPracticeBoard = true;
+  }
+
   if (obj.hasUpperCabinets === true) {
     out.hasUpperCabinets = true;
     out.upperDoorMode = ALLOWED_CABINET_DOOR_MODES.includes(obj.upperDoorMode as CabinetDoorMode)
@@ -217,6 +227,9 @@ export function sanitizeCabinetSpec(
       typeof obj.upperElevationCm === 'number' && Number.isFinite(obj.upperElevationCm)
         ? Math.max(115, Math.min(240, Math.round(obj.upperElevationCm * 10) / 10))
         : 145;
+    if (obj.hasPullDownRack === true) {
+      out.hasPullDownRack = true;
+    }
   }
 
   return out;
@@ -244,13 +257,13 @@ export function isCabinetSpecInteractable(spec: CabinetSpec): boolean {
   if (spec.doorMode !== 'none' || spec.drawerCount > 0) {
     return true;
   }
-  if (spec.kitchenModules && spec.kitchenModules.some((m) => m !== 'open')) {
+  if (spec.kitchenModules && spec.kitchenModules.some((m) => m !== 'open' && m !== 'knee-space')) {
     return true;
   }
   if (spec.kitchenShape && spec.kitchenShape !== 'straight') {
     return true;
   }
-  if (spec.hasUpperCabinets && (spec.upperDoorMode ?? 'double') !== 'none') {
+  if (spec.hasUpperCabinets && ((spec.upperDoorMode ?? 'double') !== 'none' || spec.hasPullDownRack)) {
     return true;
   }
   return false;
@@ -290,8 +303,18 @@ export function formatCabinetSpecSummary(spec: CabinetSpec): string {
     const pos = resolveSinkPositionForSpec(spec);
     parts.push(pos === 'center' ? '含水槽' : KITCHEN_SINK_POSITION_LABELS[pos]);
   }
+  if (spec.hasCooktop) {
+    parts.push('IH爐');
+  }
+  if (spec.hasFaucetPracticeBoard) {
+    parts.push('開關練習板');
+  }
   if (spec.hasUpperCabinets) {
-    parts.push(`含吊櫃組合(${formatCabinetDoorModeLabel(spec.upperDoorMode ?? 'double')})`);
+    parts.push(
+      `含吊櫃組合(${formatCabinetDoorModeLabel(spec.upperDoorMode ?? 'double')}${
+        spec.hasPullDownRack ? '+升降下拉籃' : ''
+      })`
+    );
   }
   return parts.join(' · ');
 }
@@ -434,6 +457,8 @@ export interface KitchenModularLayout {
     elevationM: number;
     bayCount: number;
     wingBayCount: number;
+    hasPullDownRack: boolean;
+    pullDownBayIndex: number | null;
   };
 }
 
@@ -657,8 +682,13 @@ export function computeKitchenModularLayout(params: {
         ];
 
   const count = modules.length;
-  const bayWidthM = wM / count;
+  const bayWeights = modules.map((m) => (m === 'knee-space' ? 8 / 7 : 1));
+  const totalWeight = bayWeights.reduce((acc, w) => acc + w, 0) || count;
+  let cursorXM = -wM * 0.5;
   const bays: KitchenBayLayoutItem[] = modules.map((moduleKind, idx) => {
+    const widthM = (wM * bayWeights[idx]) / totalWeight;
+    const centerXM = cursorXM + widthM * 0.5;
+    cursorXM += widthM;
     const isCornerZone =
       moduleKind === 'corner' ||
       (kitchenShape === 'l-left' && idx === 0) ||
@@ -666,8 +696,8 @@ export function computeKitchenModularLayout(params: {
     return {
       index: idx,
       moduleKind,
-      centerXM: -wM * 0.5 + bayWidthM * (idx + 0.5),
-      widthM: bayWidthM,
+      centerXM,
+      widthM,
       isCornerZone,
     };
   });
@@ -699,22 +729,33 @@ export function computeKitchenModularLayout(params: {
     spec,
     Boolean(params.includeCooktopIfKitchenDefault)
   );
-  const sinkWidthM = Math.min(0.68, Math.max(0.32, wM * 0.28));
+  const kneeBay = bays.find((b) => b.moduleKind === 'knee-space');
+  const sinkWidthM = kneeBay
+    ? Math.min(0.68, Math.max(0.36, kneeBay.widthM * 0.78))
+    : Math.min(0.68, Math.max(0.32, wM * 0.28));
   let sinkXM = 0;
   if (sinkPosition === 'left') {
-    const minSafeLeft =
-      kitchenShape === 'l-left'
-        ? -wM * 0.5 + dM + sinkWidthM * 0.52
-        : -wM * 0.5 + sinkWidthM * 0.58;
-    sinkXM = Math.min(0, Math.max(minSafeLeft, -wM * 0.3));
+    if (kneeBay && kneeBay.centerXM <= 0) {
+      sinkXM = kneeBay.centerXM;
+    } else {
+      const minSafeLeft =
+        kitchenShape === 'l-left'
+          ? -wM * 0.5 + dM + sinkWidthM * 0.52
+          : -wM * 0.5 + sinkWidthM * 0.58;
+      sinkXM = Math.min(0, Math.max(minSafeLeft, -wM * 0.3));
+    }
   } else if (sinkPosition === 'right') {
-    const maxSafeRight =
-      kitchenShape === 'l-right'
-        ? wM * 0.5 - dM - sinkWidthM * 0.52
-        : wM * 0.5 - sinkWidthM * 0.58;
-    sinkXM = Math.max(0, Math.min(maxSafeRight, wM * 0.3));
+    if (kneeBay && kneeBay.centerXM >= 0) {
+      sinkXM = kneeBay.centerXM;
+    } else {
+      const maxSafeRight =
+        kitchenShape === 'l-right'
+          ? wM * 0.5 - dM - sinkWidthM * 0.52
+          : wM * 0.5 - sinkWidthM * 0.58;
+      sinkXM = Math.max(0, Math.min(maxSafeRight, wM * 0.3));
+    }
   } else if (sinkPosition === 'center') {
-    sinkXM = 0;
+    sinkXM = kneeBay ? kneeBay.centerXM : 0;
   }
 
   const upperEnabled = Boolean(spec.hasUpperCabinets);
@@ -722,9 +763,24 @@ export function computeKitchenModularLayout(params: {
   const upperHeightM = Math.max(0.35, Math.min(1.2, (spec.upperHeightCm ?? 70) * CM_TO_M));
   const upperDepthM = Math.max(0.2, Math.min(0.55, (spec.upperDepthCm ?? 35) * CM_TO_M));
   const upperElevationM = Math.max(1.15, Math.min(2.4, (spec.upperElevationCm ?? 145) * CM_TO_M));
-  const upperBayCount = Math.max(1, Math.min(6, Math.round(wM / 0.65)));
+  const hasPullDownRack = Boolean(upperEnabled && spec.hasPullDownRack);
+  const upperBayCount =
+    hasPullDownRack && bays.length >= 2 && bays.length <= 4
+      ? bays.length
+      : Math.max(1, Math.min(6, Math.round(wM / 0.65)));
   const wingUpperLenM = isL ? Math.max(0.4, cornerWingM + dM - upperDepthM) : 0;
   const wingBayCount = isL ? Math.max(1, Math.min(4, Math.round(wingUpperLenM / 0.65))) : 0;
+
+  let pullDownBayIndex: number | null = null;
+  if (hasPullDownRack && upperBayCount > 0) {
+    if (sinkPosition === 'right') {
+      pullDownBayIndex = upperBayCount - 1;
+    } else if (sinkPosition === 'center') {
+      pullDownBayIndex = Math.floor(upperBayCount / 2);
+    } else {
+      pullDownBayIndex = 0;
+    }
+  }
 
   return {
     isModular,
@@ -743,6 +799,8 @@ export function computeKitchenModularLayout(params: {
       elevationM: upperElevationM,
       bayCount: upperBayCount,
       wingBayCount,
+      hasPullDownRack,
+      pullDownBayIndex,
     },
   };
 }
@@ -975,6 +1033,37 @@ export function buildStarterCabinetPresets(): CustomCabinetTemplate[] {
       updatedAtMs: now,
     },
     {
+      id: 'preset-kitchen-accessible-pac',
+      name: '無障礙下凹式流理台 (150cm)',
+      baseKind: 'kitchen_counter',
+      widthCm: 150,
+      depthCm: 60,
+      heightCm: 82,
+      elevationCm: 0,
+      defaultPlacement: 'wall',
+      color: '#d9b382',
+      cabinetSpec: {
+        drawerCount: 2,
+        doorMode: 'double',
+        shelfCount: 1,
+        hasHangingRod: false,
+        hasSink: true,
+        sinkPosition: 'right',
+        kitchenShape: 'straight',
+        kitchenModules: ['drawers', 'knee-space'],
+        hasCooktop: true,
+        hasUpperCabinets: true,
+        upperDoorMode: 'double',
+        upperHeightCm: 80,
+        upperDepthCm: 40,
+        upperElevationCm: 152,
+        hasPullDownRack: true,
+        hasFaucetPracticeBoard: true,
+      },
+      createdAtMs: now,
+      updatedAtMs: now,
+    },
+    {
       id: 'preset-kitchen-upper-combo',
       name: '廚房壁掛吊櫃組合（雙開+開放架）',
       baseKind: 'wall_cabinet',
@@ -997,6 +1086,14 @@ export function buildStarterCabinetPresets(): CustomCabinetTemplate[] {
       updatedAtMs: now,
     },
   ];
+}
+
+export function getAccessibleKitchenCounterPreset(): CustomCabinetTemplate {
+  const found = buildStarterCabinetPresets().find(
+    (p) => p.id === 'preset-kitchen-accessible-pac'
+  );
+  if (found) return found;
+  return buildStarterCabinetPresets()[0];
 }
 
 export function loadLocalCustomCabinets(): CustomCabinetTemplate[] {

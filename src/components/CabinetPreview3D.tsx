@@ -365,7 +365,12 @@ export const CabinetPreview3D: React.FC<CabinetPreview3DProps> = ({
       wireframe: showWireframe,
     });
     const countertopMat = new THREE.MeshStandardMaterial({
-      color: cleanHex ? bodyColor.clone().lerp(new THREE.Color('#f8fafc'), 0.55) : '#e2e8f0',
+      color:
+        baseKind === 'kitchen_counter'
+          ? '#f8fafc'
+          : cleanHex
+            ? bodyColor.clone().lerp(new THREE.Color('#f8fafc'), 0.65)
+            : '#e2e8f0',
       roughness: 0.36,
       metalness: 0.06,
       wireframe: showWireframe,

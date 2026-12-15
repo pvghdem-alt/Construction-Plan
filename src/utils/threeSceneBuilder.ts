@@ -1304,7 +1304,7 @@ export function buildRoomSceneGroup(
         spec,
         materials: {
           bodyMat: useSelectTint ? selectedAccentMat : customMat ?? cabBodyMat,
-          interiorMat: cabBodyMat,
+          interiorMat: customMat ?? cabBodyMat,
           doorMat: useSelectTint ? selectedAccentMat : customDarkMat ?? cabDoorMat,
           plinthMat: cabPlinthMat,
           metalMat,

@@ -3,7 +3,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -88,11 +88,16 @@ function extractErrorMessage(err: unknown): string {
 
 function isTransientOverloadError(err: unknown): boolean {
   const msg = extractErrorMessage(err).toUpperCase();
+  const name =
+    typeof err === 'object' && err !== null && 'name' in err
+      ? String((err as { name?: unknown }).name).toUpperCase()
+      : '';
   const status =
     typeof err === 'object' && err !== null && 'status' in err
       ? Number((err as { status?: unknown }).status)
       : undefined;
-  if (status === 503 || status === 502 || status === 504) return true;
+  if (name === 'ABORTERROR' || name === 'TIMEOUTERROR') return true;
+  if (status === 408 || status === 502 || status === 503 || status === 504) return true;
   return (
     msg.includes('503') ||
     msg.includes('UNAVAILABLE') ||
@@ -100,7 +105,9 @@ function isTransientOverloadError(err: unknown): boolean {
     msg.includes('OVERLOADED') ||
     msg.includes('DEADLINE_EXCEEDED') ||
     msg.includes('ECONNRESET') ||
-    msg.includes('ETIMEDOUT')
+    msg.includes('ETIMEDOUT') ||
+    msg.includes('ABORT') ||
+    msg.includes('TIMEOUT')
   );
 }
 
@@ -108,7 +115,8 @@ async function callFloorplanModel(
   ai: GoogleGenAI,
   model: string,
   mimeType: string,
-  base64Data: string
+  base64Data: string,
+  abortSignal?: AbortSignal
 ) {
   return ai.models.generateContent({
     model,
@@ -124,6 +132,10 @@ async function callFloorplanModel(
       ],
     },
     config: {
+      ...(model === 'gemini-4-hydrogen'
+        ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM } }
+        : {}),
+      ...(abortSignal ? { abortSignal } : {}),
       systemInstruction:
         'You are an architectural drafting parser. Always return strictly valid JSON matching the schema. Use Traditional Chinese for labels and notes.',
       responseMimeType: 'application/json',
@@ -244,21 +256,25 @@ async function analyzeWithRetry(
   ai: GoogleGenAI,
   mimeType: string,
   base64Data: string,
-  attempts = 3
+  attempts = 2
 ) {
   let lastErr: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
-      return await callFloorplanModel(ai, 'gemini-4-hydrogen', mimeType, base64Data);
+      return await callFloorplanModel(
+        ai,
+        'gemini-4-hydrogen',
+        mimeType,
+        base64Data,
+        AbortSignal.timeout(22000)
+      );
     } catch (err) {
       lastErr = err;
       if (!isTransientOverloadError(err)) {
         throw err;
       }
       if (i < attempts - 1) {
-        const baseDelay = 1100 * Math.pow(2, i);
-        const jitter = Math.floor(Math.random() * 400);
-        await new Promise((r) => setTimeout(r, baseDelay + jitter));
+        await new Promise((r) => setTimeout(r, 800));
       }
     }
   }
@@ -266,7 +282,13 @@ async function analyzeWithRetry(
   // Secondary fallback model when gemini-4-hydrogen experiences a sustained 503 spike
   if (isTransientOverloadError(lastErr)) {
     try {
-      return await callFloorplanModel(ai, 'gemini-3.1-flash-lite', mimeType, base64Data);
+      return await callFloorplanModel(
+        ai,
+        'gemini-3.5-flash-lite',
+        mimeType,
+        base64Data,
+        AbortSignal.timeout(25000)
+      );
     } catch (fallbackErr) {
       lastErr = fallbackErr;
     }
@@ -316,7 +338,8 @@ async function callComponentModel(
   model: string,
   userPrompt: string,
   categoryHint?: string,
-  currentComponent?: unknown
+  currentComponent?: unknown,
+  abortSignal?: AbortSignal
 ) {
   const parts: Array<{ text: string }> = [{ text: COMPONENT_DESIGN_PROMPT }];
   if (categoryHint && COMPONENT_ALLOWED_CATEGORIES.has(categoryHint)) {
@@ -335,6 +358,10 @@ async function callComponentModel(
     model,
     contents: { parts },
     config: {
+      ...(model === 'gemini-4-hydrogen'
+        ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+        : {}),
+      ...(abortSignal ? { abortSignal } : {}),
       systemInstruction:
         'You are a 3D architectural CAD component generator. Always output strictly valid JSON conforming to the schema. Keep coordinates centered in X and Z, grounded with bottom at Y >= 0, and use Traditional Chinese names.',
       responseMimeType: 'application/json',
@@ -423,49 +450,60 @@ async function callComponentModel(
   });
 }
 
+let hydrogenComponentCooldownUntil = 0;
+
 async function generateComponentWithRetry(
   ai: GoogleGenAI,
   userPrompt: string,
   categoryHint?: string,
-  currentComponent?: unknown,
-  attempts = 2
+  currentComponent?: unknown
 ) {
   let lastErr: unknown;
-  for (let i = 0; i < attempts; i++) {
+  const now = Date.now();
+
+  if (now >= hydrogenComponentCooldownUntil) {
     try {
       return await callComponentModel(
         ai,
         'gemini-4-hydrogen',
         userPrompt,
         categoryHint,
-        currentComponent
+        currentComponent,
+        AbortSignal.timeout(12000)
       );
     } catch (err) {
       lastErr = err;
       if (!isTransientOverloadError(err)) {
         throw err;
       }
-      if (i < attempts - 1) {
-        const baseDelay = 1100 * Math.pow(2, i);
-        const jitter = Math.floor(Math.random() * 400);
-        await new Promise((r) => setTimeout(r, baseDelay + jitter));
-      }
+      hydrogenComponentCooldownUntil = Date.now() + 60_000;
     }
   }
-  if (isTransientOverloadError(lastErr)) {
-    try {
+
+  try {
+    return await callComponentModel(
+      ai,
+      'gemini-3.5-flash-lite',
+      userPrompt,
+      categoryHint,
+      currentComponent,
+      AbortSignal.timeout(22000)
+    );
+  } catch (fallbackErr) {
+    // If cooldown skipped hydrogen and flash-lite hit a transient error, give hydrogen one fresh try
+    if (now < hydrogenComponentCooldownUntil && isTransientOverloadError(fallbackErr)) {
+      hydrogenComponentCooldownUntil = 0;
       return await callComponentModel(
         ai,
-        'gemini-3.1-flash-lite',
+        'gemini-4-hydrogen',
         userPrompt,
         categoryHint,
-        currentComponent
+        currentComponent,
+        AbortSignal.timeout(15000)
       );
-    } catch (fallbackErr) {
-      lastErr = fallbackErr;
     }
+    throw lastErr ?? fallbackErr;
   }
-  throw lastErr;
 }
 
 function sanitizeServerHexColor(val: unknown, fallback = '#d9b382'): string {
@@ -571,9 +609,23 @@ function sanitizeGeneratedComponentResponse(
   const measuredD = round1(Math.max(8, maxZ - minZ));
   const measuredH = round1(Math.max(8, maxY - minY));
 
-  const category = COMPONENT_ALLOWED_CATEGORIES.has(String(raw.category))
-    ? String(raw.category)
-    : 'furniture';
+  const rawCat = String(raw.category ?? '').trim();
+  let category = 'furniture';
+  if (COMPONENT_ALLOWED_CATEGORIES.has(rawCat)) {
+    category = rawCat;
+  } else if (/醫|病|診|護理/.test(rawCat)) {
+    category = 'medical';
+  } else if (/燈|照/.test(rawCat)) {
+    category = 'lighting';
+  } else if (/浴|衛|廁|洗/.test(rawCat)) {
+    category = 'bathroom';
+  } else if (/櫃|儲|收/.test(rawCat)) {
+    category = 'storage';
+  }
+
+  const rawPlacement = String(raw.defaultPlacement ?? '').trim();
+  const defaultPlacement =
+    rawPlacement === 'wall' || /牆|壁/.test(rawPlacement) ? 'wall' : 'free';
 
   const now = Date.now();
   return {
@@ -588,7 +640,7 @@ function sanitizeGeneratedComponentResponse(
     depthCm: round1(clamp(numOr(raw.depthCm, measuredD), 6, 600)),
     heightCm: round1(clamp(numOr(raw.heightCm, measuredH), 4, 400)),
     elevationCm: round1(clamp(numOr(raw.elevationCm, 0), 0, 350)),
-    defaultPlacement: raw.defaultPlacement === 'wall' ? 'wall' : 'free',
+    defaultPlacement,
     spec: {
       summary:
         typeof raw.summary === 'string' && raw.summary.trim()
