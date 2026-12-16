@@ -13,6 +13,7 @@ import type {
   FloorplanElement,
   FloorplanLayer,
   FloorplanProject,
+  InteriorWall,
   Point2D,
   SectionLine,
   SnapGuideLine,
@@ -877,11 +878,23 @@ export function solveFloorplan(project: FloorplanProject): SolvedFloorplan {
   }
 
   // Solve interior partition walls (if present)
+  const solvedCeilingH = Math.max(
+    100,
+    Number.isFinite(project.ceilingHeightCm) ? project.ceilingHeightCm : 250
+  );
   const solvedInteriorWalls: SolvedInteriorWall[] = (project.interiorWalls ?? []).map(
     (wall, idx) => {
       const len = Math.max(1, Number.isFinite(wall.lengthCm) ? wall.lengthCm : 100);
       const sx = Number.isFinite(wall.startXCm) ? wall.startXCm : 0;
       const sy = Number.isFinite(wall.startYCm) ? wall.startYCm : 0;
+      const elev =
+        typeof wall.elevationCm === 'number' && Number.isFinite(wall.elevationCm)
+          ? Math.max(0, Math.min(solvedCeilingH - 10, wall.elevationCm))
+          : 0;
+      const rawWallH =
+        typeof wall.heightCm === 'number' && Number.isFinite(wall.heightCm)
+          ? Math.max(10, Math.min(solvedCeilingH - elev, wall.heightCm))
+          : solvedCeilingH - elev;
       const { angleDeg, snapped } = snapAngleDeg(
         wall.angleDeg,
         project.autoSnapAngles,
@@ -902,6 +915,8 @@ export function solveFloorplan(project: FloorplanProject): SolvedFloorplan {
         isInterior: true,
         wall,
         index: idx,
+        heightCm: rawWallH,
+        elevationCm: elev,
         start,
         end,
         rawAngleDeg: normalizeAngleDeg(wall.angleDeg),
@@ -1267,7 +1282,9 @@ export function computeWallSurfaceAreas(
   for (const seg of allSegments) {
     if (!seg.hasWall) continue;
     const faces: 1 | 2 = seg.isInterior ? interiorWallFaces : 1;
-    const singleFaceGrossCm2 = seg.lengthCm * ceilingHeightCm;
+    const segHeightCm = seg.isInterior ? (seg as SolvedInteriorWall).heightCm : ceilingHeightCm;
+    const segElevCm = seg.isInterior ? (seg as SolvedInteriorWall).elevationCm : 0;
+    const singleFaceGrossCm2 = seg.lengthCm * segHeightCm;
 
     const openings: WallOpeningDeduction[] = [];
     let singleFaceDeductionCm2 = 0;
@@ -1276,10 +1293,10 @@ export function computeWallSurfaceAreas(
       if (pl.placementMode !== 'wall' || pl.edge?.id !== seg.id) continue;
       if (pl.element.kind !== 'door' && pl.element.kind !== 'window') continue;
 
-      const bottom = Math.max(0, Math.min(ceilingHeightCm, pl.element.elevationCm || 0));
+      const bottom = Math.max(segElevCm, Math.min(segElevCm + segHeightCm, pl.element.elevationCm || 0));
       const top = Math.max(
         bottom,
-        Math.min(ceilingHeightCm, (pl.element.elevationCm || 0) + Math.max(0, pl.element.heightCm || 0))
+        Math.min(segElevCm + segHeightCm, (pl.element.elevationCm || 0) + Math.max(0, pl.element.heightCm || 0))
       );
       const effectiveHeightCm = Math.max(0, top - bottom);
       const deductCm2 = pl.clampedWidthCm * effectiveHeightCm;
@@ -1308,7 +1325,7 @@ export function computeWallSurfaceAreas(
       isInterior: seg.isInterior,
       faces,
       lengthCm: seg.lengthCm,
-      heightCm: ceilingHeightCm,
+      heightCm: segHeightCm,
       grossAreaM2,
       deductionAreaM2,
       netAreaM2,
@@ -2080,7 +2097,8 @@ export function computeSectionElevation(
     let segSMin = c0.s;
     let segSMax = c1.s;
     const span = segSMax - segSMin;
-    if (span < 2 && !isCutThrough) continue;
+    const isEndOnInterior = seg.isInterior && Math.max(c0.d, c1.d) >= 0;
+    if (span < 2 && !isCutThrough && !isEndOnInterior) continue;
 
     let dStartCm = c0.d;
     let dEndCm = c1.d;
@@ -2094,6 +2112,14 @@ export function computeSectionElevation(
       dStartCm = 0;
       dEndCm = 0;
       avgDepth = 0;
+    } else if (isEndOnInterior && span < wallThick) {
+      const midS = (segSMin + segSMax) * 0.5;
+      segSMin = midS - wallThick * 0.5;
+      segSMax = midS + wallThick * 0.5;
+      const frontD = Math.max(0, Math.min(c0.d, c1.d));
+      dStartCm = frontD;
+      dEndCm = frontD;
+      avgDepth = frontD;
     }
 
     walls.push({
@@ -2106,7 +2132,8 @@ export function computeSectionElevation(
       depthCm: avgDepth,
       dStartCm,
       dEndCm,
-      heightCm: ceilingHeightCm,
+      heightCm: seg.isInterior ? (seg as SolvedInteriorWall).heightCm : ceilingHeightCm,
+      elevationCm: seg.isInterior ? (seg as SolvedInteriorWall).elevationCm : 0,
     });
   }
 
@@ -2139,9 +2166,12 @@ export function computeSectionElevation(
       const tD1 = evalOpeningD(opMax);
       const hostWallId = el.placement === 'wall' ? el.edgeId : undefined;
 
+      const itemTopCm = Math.min(ceilingHeightCm, Math.max(0, el.elevationCm) + Math.max(10, el.heightCm));
       const blockers: Array<[number, number]> = [];
       for (const wall of walls) {
         if (hostWallId && wall.wallId === hostWallId) continue;
+        const wallTopCm = (wall.elevationCm ?? 0) + wall.heightCm;
+        if (wallTopCm < itemTopCm - 15) continue;
         const occ = computeWallOccludingInterval(wall, opMin, opMax, tD0, tD1);
         if (occ) blockers.push(occ);
       }
@@ -2234,8 +2264,11 @@ export function computeSectionElevation(
       if (fSpan < 4) continue;
 
       const frontDepth = Math.max(0, dMin);
+      const itemTopCm = Math.min(ceilingHeightCm, Math.max(0, el.elevationCm) + Math.max(4, el.heightCm));
       const blockers: Array<[number, number]> = [];
       for (const wall of walls) {
+        const wallTopCm = (wall.elevationCm ?? 0) + wall.heightCm;
+        if (wallTopCm < itemTopCm - 15) continue;
         const occ = computeWallOccludingInterval(wall, sStart, sEnd, frontDepth, frontDepth);
         if (occ) blockers.push(occ);
       }
@@ -2415,6 +2448,225 @@ export function applyLayersToPlacements(
     });
   }
   return out;
+}
+
+export function getWallSideSummaryLabel(seg: SolvedWallSegment): string {
+  const nx = seg.outwardNormal.x;
+  const ny = seg.outwardNormal.y;
+  if (Math.abs(nx) >= Math.abs(ny)) {
+    return nx >= 0 ? '右側牆' : '左側牆';
+  }
+  return ny <= 0 ? '上側牆' : '下側牆';
+}
+
+export function createAttachedInteriorWall(params: {
+  solved: SolvedFloorplan;
+  hostWallId?: string;
+  offsetRatio?: number;
+  offsetCm?: number;
+  lengthCm?: number;
+  heightCm?: number;
+  elevationCm?: number;
+  existingWalls?: ReadonlyArray<InteriorWall>;
+  label?: string;
+}): InteriorWall {
+  const {
+    solved,
+    hostWallId,
+    offsetRatio = 0.5,
+    offsetCm,
+    lengthCm = 150,
+    heightCm,
+    elevationCm = 0,
+    existingWalls = [],
+    label,
+  } = params;
+
+  const allHostCandidates: SolvedWallSegment[] = [
+    ...solved.solvedEdges,
+    ...solved.solvedInteriorWalls,
+  ];
+  const host =
+    (hostWallId ? allHostCandidates.find((s) => s.id === hostWallId) : undefined) ??
+    solved.solvedEdges.find((e) => e.outwardNormal.x > 0.7) ??
+    solved.solvedEdges[0];
+
+  const existingCount = existingWalls.length;
+  const nextIdx = existingCount + 1;
+
+  if (!host) {
+    return {
+      id: `iw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label: label || (heightCm !== undefined ? `I${nextIdx} 矮隔間牆` : `I${nextIdx} 隔間牆`),
+      startXCm: Math.round(solved.bounds.centerX * 10) / 10,
+      startYCm: Math.round(solved.bounds.centerY * 10) / 10,
+      lengthCm: Math.max(10, Math.round(lengthCm * 10) / 10),
+      angleDeg: 180,
+      hasWall: true,
+      ...(heightCm !== undefined ? { heightCm: Math.max(10, Math.round(heightCm * 10) / 10) } : {}),
+      ...(elevationCm > 0 ? { elevationCm: Math.round(elevationCm * 10) / 10 } : {}),
+    };
+  }
+
+  const ratio = Math.max(0.05, Math.min(0.95, offsetRatio));
+  const rawDist =
+    offsetCm !== undefined && Number.isFinite(offsetCm)
+      ? Math.max(0, Math.min(host.lengthCm, offsetCm))
+      : host.lengthCm * ratio;
+
+  const startXCm = Math.round((host.start.x + host.tangent.x * rawDist) * 10) / 10;
+  const startYCm = Math.round((host.start.y + host.tangent.y * rawDist) * 10) / 10;
+  const inwardAngle = normalizeAngleDeg(
+    (Math.atan2(host.inwardNormal.y, host.inwardNormal.x) * 180) / Math.PI
+  );
+
+  return {
+    id: `iw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    label: label || (heightCm !== undefined ? `I${nextIdx} 矮隔間牆` : `I${nextIdx} 隔間牆`),
+    startXCm,
+    startYCm,
+    lengthCm: Math.max(10, Math.round(lengthCm * 10) / 10),
+    angleDeg: Math.round(inwardAngle * 10) / 10,
+    hasWall: true,
+    ...(heightCm !== undefined ? { heightCm: Math.max(10, Math.round(heightCm * 10) / 10) } : {}),
+    ...(elevationCm > 0 ? { elevationCm: Math.round(elevationCm * 10) / 10 } : {}),
+  };
+}
+
+export interface PartitionSnapResult {
+  xCm: number;
+  yCm: number;
+  snappedWallId: string | null;
+  snappedWallLabel: string | null;
+  snappedKind: 'endpoint' | 'wall' | 'grid' | null;
+}
+
+export function snapPointToFloorplanWalls(params: {
+  rawXCm: number;
+  rawYCm: number;
+  solved: SolvedFloorplan;
+  excludeWallId?: string;
+  snapRadiusCm?: number;
+  gridStepCm?: number;
+}): PartitionSnapResult {
+  const {
+    rawXCm,
+    rawYCm,
+    solved,
+    excludeWallId,
+    snapRadiusCm = 18,
+    gridStepCm = 5,
+  } = params;
+
+  const segments: SolvedWallSegment[] = [
+    ...solved.solvedEdges,
+    ...solved.solvedInteriorWalls.filter((w) => w.id !== excludeWallId),
+  ];
+
+  let bestEndpointDist = snapRadiusCm;
+  let bestEndpoint: PartitionSnapResult | null = null;
+
+  for (const seg of segments) {
+    for (const pt of [seg.start, seg.end]) {
+      const dist = Math.hypot(rawXCm - pt.x, rawYCm - pt.y);
+      if (dist <= bestEndpointDist) {
+        bestEndpointDist = dist;
+        bestEndpoint = {
+          xCm: Math.round(pt.x * 10) / 10,
+          yCm: Math.round(pt.y * 10) / 10,
+          snappedWallId: seg.id,
+          snappedWallLabel: seg.label,
+          snappedKind: 'endpoint',
+        };
+      }
+    }
+  }
+  if (bestEndpoint) return bestEndpoint;
+
+  let bestSegDist = snapRadiusCm;
+  let bestSeg: PartitionSnapResult | null = null;
+  for (const seg of segments) {
+    const dx = seg.end.x - seg.start.x;
+    const dy = seg.end.y - seg.start.y;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 1e-4) continue;
+    const t = Math.max(0, Math.min(1, ((rawXCm - seg.start.x) * dx + (rawYCm - seg.start.y) * dy) / lenSq));
+    const px = seg.start.x + t * dx;
+    const py = seg.start.y + t * dy;
+    const dist = Math.hypot(rawXCm - px, rawYCm - py);
+    if (dist <= bestSegDist) {
+      bestSegDist = dist;
+      bestSeg = {
+        xCm: Math.round(px * 10) / 10,
+        yCm: Math.round(py * 10) / 10,
+        snappedWallId: seg.id,
+        snappedWallLabel: seg.label,
+        snappedKind: 'wall',
+      };
+    }
+  }
+  if (bestSeg) return bestSeg;
+
+  const step = Math.max(1, gridStepCm);
+  return {
+    xCm: Math.round(rawXCm / step) * step,
+    yCm: Math.round(rawYCm / step) * step,
+    snappedWallId: null,
+    snappedWallLabel: null,
+    snappedKind: 'grid',
+  };
+}
+
+export function snapPartitionEndPoint(params: {
+  start: Point2D;
+  rawXCm: number;
+  rawYCm: number;
+  solved: SolvedFloorplan;
+  excludeWallId?: string;
+  snapRadiusCm?: number;
+}): PartitionSnapResult {
+  const { start, rawXCm, rawYCm, solved, excludeWallId, snapRadiusCm = 16 } = params;
+  const dx = rawXCm - start.x;
+  const dy = rawYCm - start.y;
+  const len = Math.hypot(dx, dy);
+
+  let candX = rawXCm;
+  let candY = rawYCm;
+  if (len >= 8) {
+    const rawDeg = normalizeAngleDeg((Math.atan2(dy, dx) * 180) / Math.PI);
+    const cardinals = [0, 90, 180, 270];
+    for (const c of cardinals) {
+      const diff = Math.abs(((rawDeg - c + 540) % 360) - 180);
+      if (diff <= 8) {
+        if (c === 0 || c === 180) {
+          candY = start.y;
+        } else {
+          candX = start.x;
+        }
+        break;
+      }
+    }
+  }
+
+  const wallSnap = snapPointToFloorplanWalls({
+    rawXCm: candX,
+    rawYCm: candY,
+    solved,
+    excludeWallId,
+    snapRadiusCm,
+    gridStepCm: 5,
+  });
+
+  // Preserve exact orthogonal coordinate if wall snap kept within small tolerance
+  if (wallSnap.snappedKind !== 'grid' && len >= 8) {
+    if (Math.abs(wallSnap.yCm - start.y) <= 4) {
+      return { ...wallSnap, yCm: Math.round(start.y * 10) / 10 };
+    }
+    if (Math.abs(wallSnap.xCm - start.x) <= 4) {
+      return { ...wallSnap, xCm: Math.round(start.x * 10) / 10 };
+    }
+  }
+  return wallSnap;
 }
 
 

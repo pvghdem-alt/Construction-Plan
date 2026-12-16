@@ -209,6 +209,10 @@ export interface InteriorWall {
   /** Bearing angle in degrees: 0 = +X (right), 90 = +Y (down), 180 = -X (left), 270 = -Y (up) */
   angleDeg: number;
   hasWall: boolean;
+  /** Optional custom height in cm (e.g. 110 for half-height dwarf wall; defaults to ceilingHeightCm) */
+  heightCm?: number;
+  /** Optional bottom elevation in cm from floor (default 0) */
+  elevationCm?: number;
   note?: string;
 }
 
@@ -328,6 +332,8 @@ export interface SolvedInteriorWall extends SolvedWallSegment {
   wall: InteriorWall;
   index: number;
   isInterior: true;
+  heightCm: number;
+  elevationCm: number;
 }
 
 export interface ClosureSuggestion {
@@ -453,6 +459,7 @@ export interface ElevationWallItem {
   dStartCm?: number;
   dEndCm?: number;
   heightCm: number;
+  elevationCm?: number;
 }
 
 export interface ElevationOpeningItem {

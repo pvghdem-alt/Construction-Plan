@@ -574,13 +574,21 @@ export function buildElevationSvgString(
     if (item.kind === 'wall') {
       const w = item.wall;
       const ww = Math.max(4, w.sEndCm - w.sStartCm);
+      const elevY = w.elevationCm ?? 0;
+      const yTop = -(elevY + w.heightCm);
+      const isDwarf = w.isInterior && elevY + w.heightCm < ceilH - 1;
       const customWallHex = sanitizeHexColor(project.wallColor);
-      const fill = w.isCutThrough ? '#cbd5e1' : customWallHex ?? (w.isInterior ? '#f8fafc' : '#f1f5f9');
-      const stroke = w.isCutThrough ? '#0f172a' : '#475569';
-      const sw = (w.isCutThrough ? 2.4 : 1.6) * s;
+      const fill = w.isCutThrough ? '#cbd5e1' : isDwarf ? '#fef3c7' : customWallHex ?? (w.isInterior ? '#f8fafc' : '#f1f5f9');
+      const stroke = w.isCutThrough ? '#0f172a' : isDwarf ? '#b45309' : '#475569';
+      const sw = (w.isCutThrough ? 2.4 : isDwarf ? 1.8 : 1.6) * s;
       parts.push(
-        `<rect x="${w.sStartCm}" y="${-w.heightCm}" width="${ww}" height="${w.heightCm}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" />`
+        `<rect x="${w.sStartCm}" y="${yTop}" width="${ww}" height="${w.heightCm}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}" />`
       );
+      if (isDwarf) {
+        parts.push(
+          `<line x1="${w.sStartCm}" y1="${yTop}" x2="${w.sStartCm + ww}" y2="${yTop}" stroke="#92400e" stroke-width="${2.6 * s}" />`
+        );
+      }
       continue;
     }
 

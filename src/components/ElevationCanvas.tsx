@@ -370,29 +370,58 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
             if (item.kind === 'wall') {
               const w = item.wall;
               const ww = Math.max(4, w.sEndCm - w.sStartCm);
+              const elevY = w.elevationCm ?? 0;
+              const yTop = -(elevY + w.heightCm);
+              const isDwarf = w.isInterior && elevY + w.heightCm < ceilH - 1;
               const customWallHex = sanitizeHexColor(project.wallColor);
               const wallFill = w.isCutThrough
                 ? '#e2e8f0'
-                : customWallHex ?? (w.isInterior ? '#f8fafc' : '#f1f5f9');
+                : isDwarf
+                  ? '#fef3c7'
+                  : customWallHex ?? (w.isInterior ? '#f8fafc' : '#f1f5f9');
               return (
                 <g key={`ew-${w.wallId}-${item.wallIndex}`}>
                   <rect
                     x={w.sStartCm}
-                    y={-w.heightCm}
+                    y={yTop}
                     width={ww}
                     height={w.heightCm}
                     fill={wallFill}
-                    stroke={w.isCutThrough ? '#0f172a' : '#475569'}
-                    strokeWidth={(w.isCutThrough ? 2.4 : 1.5) * s}
+                    stroke={w.isCutThrough ? '#0f172a' : isDwarf ? '#b45309' : '#475569'}
+                    strokeWidth={(w.isCutThrough ? 2.4 : isDwarf ? 1.8 : 1.5) * s}
                   />
                   {w.isCutThrough && (
                     <rect
                       x={w.sStartCm}
-                      y={-w.heightCm}
+                      y={yTop}
                       width={ww}
                       height={w.heightCm}
                       fill="url(#elev-cut-hatch)"
                     />
+                  )}
+                  {isDwarf && (
+                    <>
+                      <line
+                        x1={w.sStartCm}
+                        y1={yTop}
+                        x2={w.sStartCm + ww}
+                        y2={yTop}
+                        stroke="#92400e"
+                        strokeWidth={2.6 * s}
+                      />
+                      {ww > 28 * s && (
+                        <text
+                          x={w.sStartCm + ww * 0.5}
+                          y={yTop - 5 * s}
+                          textAnchor="middle"
+                          fontSize={10 * s}
+                          fontWeight={600}
+                          fill="#92400e"
+                        >
+                          矮牆 {Math.round(w.heightCm)}cm
+                        </text>
+                      )}
+                    </>
                   )}
                 </g>
               );

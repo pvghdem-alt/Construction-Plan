@@ -75,6 +75,7 @@ import {
   getCrosshairScreenControls,
   getDefaultLayerIdForKind,
   getEffectiveLayers,
+  getWallSideSummaryLabel,
   parseDoorSwing,
   resolveElementEffectiveColor,
   resolveElementLayer,
@@ -109,6 +110,8 @@ interface ParameterSidebarProps {
   onAddCustomComponent?: (template: CustomComponentTemplate) => void;
   onOpenAiComponentStudio?: (editElement?: FloorplanElement | null) => void;
   onCollapseSidebar?: () => void;
+  onStartPartitionDraw?: (heightCm?: number | null) => void;
+  onGrowPartitionFromWall?: (hostWallId: string, heightCm?: number, lengthCm?: number) => void;
 }
 
 const ANGLE_QUICK_OPTIONS = [
@@ -140,6 +143,8 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
   onAddCustomComponent,
   onOpenAiComponentStudio,
   onCollapseSidebar,
+  onStartPartitionDraw,
+  onGrowPartitionFromWall,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeTab, setActiveTab] = useState<'edges' | 'elements'>('edges');
@@ -148,6 +153,9 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
   const [layersPanelOpen, setLayersPanelOpen] = useState<boolean>(true);
   const [expandedElementIds, setExpandedElementIds] = useState<Record<string, boolean>>({});
   const [newLayerName, setNewLayerName] = useState<string>('');
+  const [attachHostWallId, setAttachHostWallId] = useState<string>('');
+  const [attachHeightCm, setAttachHeightCm] = useState<number | null>(110);
+  const [attachLengthCm, setAttachLengthCm] = useState<number>(150);
   const [uploadedPreview, setUploadedPreview] = useState<{
     name: string;
     mimeType: string;
@@ -1054,30 +1062,145 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-semibold text-slate-800">
-                    室內隔間牆／房中房 ({project.interiorWalls?.length ?? 0})
+                    室內隔間牆／矮隔間牆 ({project.interiorWalls?.length ?? 0})
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    以左上角 (0, 0) 為起點座標，可附著門窗與櫃體
+                    可直接選牆長出、2D 繪製或拖曳端點
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={addInteriorWall}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-indigo-600 text-white hover:bg-indigo-700 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>新增隔間牆</span>
-                </button>
+                {onStartPartitionDraw && (
+                  <button
+                    type="button"
+                    data-testid="sidebar-draw-partition-btn"
+                    onClick={() => onStartPartitionDraw(attachHeightCm)}
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>在 2D 畫牆</span>
+                  </button>
+                )}
               </div>
+
+              {/* Quick Wall-Attached Partition Creator (no manual X/Y needed) */}
+              {(() => {
+                const wallOptions = [...solved.solvedEdges, ...solved.solvedInteriorWalls];
+                const defaultRightWall =
+                  solved.solvedEdges.find((e) => e.outwardNormal.x > 0.7) ?? wallOptions[0];
+                const resolvedHostId =
+                  wallOptions.some((w) => w.id === attachHostWallId)
+                    ? attachHostWallId
+                    : selectedEdgeId && solved.solvedEdges.some((e) => e.id === selectedEdgeId)
+                      ? selectedEdgeId
+                      : defaultRightWall?.id ?? '';
+
+                return (
+                  <div className="p-2.5 rounded-lg border border-indigo-200 bg-indigo-50/60 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-indigo-900">
+                        從現有牆面垂直長出隔間牆
+                      </span>
+                      <button
+                        type="button"
+                        onClick={addInteriorWall}
+                        className="text-[11px] text-indigo-700 hover:underline whitespace-nowrap"
+                      >
+                        + 空白段
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <div className="col-span-2">
+                        <label className="block text-[10.5px] text-slate-600 mb-0.5">
+                          依附牆面（預設右側牆）
+                        </label>
+                        <select
+                          aria-label="選擇依附牆面"
+                          value={resolvedHostId}
+                          onChange={(e) => setAttachHostWallId(e.target.value)}
+                          className="w-full px-1.5 py-1 text-xs text-slate-900 bg-white border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                        >
+                          {wallOptions.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.label}（{getWallSideSummaryLabel(w)} · {Math.round(w.lengthCm)}cm）
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] text-slate-600 mb-0.5">
+                          長度 (cm)
+                        </label>
+                        <input
+                          type="number"
+                          min={20}
+                          max={2000}
+                          step={5}
+                          value={attachLengthCm}
+                          aria-label="新增隔間牆預設長度"
+                          onChange={(e) =>
+                            setAttachLengthCm(Math.max(20, Number(e.target.value) || 100))
+                          }
+                          className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-white border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1">
+                        {[
+                          { label: '矮牆 90', h: 90 },
+                          { label: '矮牆 110', h: 110 },
+                          { label: '矮牆 120', h: 120 },
+                          { label: '全高', h: null },
+                        ].map((preset) => {
+                          const active = attachHeightCm === preset.h;
+                          return (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              onClick={() => setAttachHeightCm(preset.h)}
+                              className={`px-1.5 py-0.5 text-[11px] rounded border transition-colors ${
+                                active
+                                  ? 'bg-amber-600 text-white border-amber-600 font-semibold'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="sidebar-grow-partition-btn"
+                        disabled={!resolvedHostId}
+                        onClick={() => {
+                          if (!resolvedHostId) return;
+                          if (onGrowPartitionFromWall) {
+                            onGrowPartitionFromWall(
+                              resolvedHostId,
+                              attachHeightCm ?? undefined,
+                              attachLengthCm
+                            );
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        + 附著新增
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {!project.interiorWalls || project.interiorWalls.length === 0 ? (
                 <p className="text-xs text-slate-400 py-3 text-center border border-dashed border-slate-200 rounded-lg">
-                  尚無室內隔間牆；若大空間內有獨立小房間，可點擊上方新增或由 AI 自動辨識。
+                  尚無室內隔間牆；可選右側牆「+ 附著新增」、點 2D 牆面長出，或按「在 2D 畫牆」拖曳繪製。
                 </p>
               ) : (
                 <div className="space-y-2">
                   {project.interiorWalls.map((iw, idx) => {
                     const isSelected = selectedEdgeId === iw.id;
+                    const effectiveH = iw.heightCm ?? project.ceilingHeightCm;
+                    const isDwarf = effectiveH < project.ceilingHeightCm - 1;
                     return (
                       <div
                         key={iw.id}
@@ -1091,7 +1214,7 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                             : 'border-slate-200 bg-white hover:border-slate-300'
                         }`}
                       >
-                        <div className="flex items-center gap-2 mb-2">
+                        <div className="flex items-center gap-1.5 mb-2">
                           <span className="text-xs font-mono font-semibold text-indigo-500 w-5">
                             I{idx + 1}
                           </span>
@@ -1104,6 +1227,11 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                             }
                             className="flex-1 min-w-0 px-2 py-1 text-xs font-medium text-slate-900 bg-slate-50 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
                           />
+                          {isDwarf && (
+                            <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-amber-100 text-amber-800 whitespace-nowrap shrink-0">
+                              矮牆 {Math.round(effectiveH)}cm
+                            </span>
+                          )}
                           <label className="flex items-center gap-1 text-xs text-slate-600 whitespace-nowrap shrink-0 cursor-pointer">
                             <input
                               type="checkbox"
@@ -1128,41 +1256,7 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                           </button>
                         </div>
 
-                        <div className="grid grid-cols-4 gap-1.5">
-                          <div>
-                            <label className="block text-[10.5px] text-slate-500 mb-0.5">
-                              起點 X
-                            </label>
-                            <input
-                              type="number"
-                              step={1}
-                              value={iw.startXCm}
-                              aria-label={`${iw.label} 起點X`}
-                              onChange={(e) =>
-                                updateInteriorWall(iw.id, {
-                                  startXCm: Number(e.target.value) || 0,
-                                })
-                              }
-                              className="w-full px-1.5 py-1 text-xs font-mono tabular-nums border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[10.5px] text-slate-500 mb-0.5">
-                              起點 Y
-                            </label>
-                            <input
-                              type="number"
-                              step={1}
-                              value={iw.startYCm}
-                              aria-label={`${iw.label} 起點Y`}
-                              onChange={(e) =>
-                                updateInteriorWall(iw.id, {
-                                  startYCm: Number(e.target.value) || 0,
-                                })
-                              }
-                              className="w-full px-1.5 py-1 text-xs font-mono tabular-nums border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
-                            />
-                          </div>
+                        <div className="grid grid-cols-3 gap-1.5 mb-1.5">
                           <div>
                             <label className="block text-[10.5px] text-slate-500 mb-0.5">
                               長度 (cm)
@@ -1178,6 +1272,29 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                                   lengthCm: Math.max(1, Number(e.target.value) || 10),
                                 })
                               }
+                              className="w-full px-1.5 py-1 text-xs font-mono tabular-nums border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] text-slate-500 mb-0.5">
+                              高度 (cm)
+                            </label>
+                            <input
+                              type="number"
+                              min={10}
+                              max={project.ceilingHeightCm}
+                              step={5}
+                              value={Math.round(effectiveH)}
+                              aria-label={`${iw.label} 高度公分`}
+                              onChange={(e) => {
+                                const val = Math.max(
+                                  10,
+                                  Math.min(project.ceilingHeightCm, Number(e.target.value) || 110)
+                                );
+                                updateInteriorWall(iw.id, {
+                                  heightCm: val >= project.ceilingHeightCm ? undefined : val,
+                                });
+                              }}
                               className="w-full px-1.5 py-1 text-xs font-mono tabular-nums border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
                             />
                           </div>
@@ -1200,7 +1317,78 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex flex-wrap gap-1 mt-2">
+                        <div className="flex flex-wrap gap-1 mb-1.5">
+                          {[90, 110, 120, 150].map((hVal) => (
+                            <button
+                              key={hVal}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                updateInteriorWall(iw.id, { heightCm: hVal });
+                              }}
+                              className={`px-1.5 py-0.5 text-[10.5px] rounded border transition-colors ${
+                                Math.round(effectiveH) === hVal
+                                  ? 'bg-amber-600 text-white border-amber-600'
+                                  : 'bg-amber-50/70 text-amber-800 border-amber-200 hover:bg-amber-100'
+                              }`}
+                            >
+                              {hVal}cm
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              updateInteriorWall(iw.id, { heightCm: undefined });
+                            }}
+                            className={`px-1.5 py-0.5 text-[10.5px] rounded border transition-colors ${
+                              !isDwarf
+                                ? 'bg-slate-900 text-white border-slate-900'
+                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            全高
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5 mb-1.5">
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-0.5">
+                              微調起點 X (cm)
+                            </label>
+                            <input
+                              type="number"
+                              step={1}
+                              value={iw.startXCm}
+                              aria-label={`${iw.label} 起點X`}
+                              onChange={(e) =>
+                                updateInteriorWall(iw.id, {
+                                  startXCm: Number(e.target.value) || 0,
+                                })
+                              }
+                              className="w-full px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-slate-600 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-0.5">
+                              微調起點 Y (cm)
+                            </label>
+                            <input
+                              type="number"
+                              step={1}
+                              value={iw.startYCm}
+                              aria-label={`${iw.label} 起點Y`}
+                              onChange={(e) =>
+                                updateInteriorWall(iw.id, {
+                                  startYCm: Number(e.target.value) || 0,
+                                })
+                              }
+                              className="w-full px-1.5 py-0.5 text-[11px] font-mono tabular-nums text-slate-600 border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1">
                           {ANGLE_QUICK_OPTIONS.slice(0, 4).map((opt) => (
                             <button
                               key={opt.deg}

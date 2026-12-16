@@ -4,6 +4,7 @@ import type {
   FloorplanProject,
   SolvedElementPlacement,
   SolvedFloorplan,
+  SolvedInteriorWall,
   SolvedWallSegment,
 } from '../types/floorplan';
 import {
@@ -489,6 +490,12 @@ export function buildRoomSceneGroup(
   for (const se of [...solved.solvedEdges, ...solved.solvedInteriorWalls]) {
     if (!se.hasWall) continue;
     const wallLenM = se.lengthCm * CM_TO_M;
+    const wallBotM = se.isInterior
+      ? Math.max(0, Math.min(ceilingM - 0.05, ((se as SolvedInteriorWall).elevationCm ?? 0) * CM_TO_M))
+      : 0;
+    const wallTopM = se.isInterior
+      ? Math.min(ceilingM, wallBotM + Math.max(0.1, ((se as SolvedInteriorWall).heightCm ?? project.ceilingHeightCm) * CM_TO_M))
+      : ceilingM;
     const isSelected = selectedEdgeId === se.id;
     const openings = (openingsByEdge.get(se.id) || []).sort(
       (a, b) => a.startM - b.startM
@@ -499,19 +506,21 @@ export function buildRoomSceneGroup(
 
     let cursor = 0;
     for (const op of openings) {
+      const opBot = Math.max(wallBotM, op.elevM);
+      const opTop = Math.min(wallTopM, op.topM);
       if (op.startM > cursor + 0.01) {
-        addWallSegmentBox(wallGroup, se, cursor, op.startM, 0, ceilingM, isSelected);
+        addWallSegmentBox(wallGroup, se, cursor, op.startM, wallBotM, wallTopM, isSelected);
       }
-      if (op.elevM > 0.02) {
-        addWallSegmentBox(wallGroup, se, op.startM, op.endM, 0, op.elevM, isSelected);
+      if (opBot > wallBotM + 0.02) {
+        addWallSegmentBox(wallGroup, se, op.startM, op.endM, wallBotM, opBot, isSelected);
       }
-      if (op.topM < ceilingM - 0.02) {
-        addWallSegmentBox(wallGroup, se, op.startM, op.endM, op.topM, ceilingM, isSelected);
+      if (opTop < wallTopM - 0.02) {
+        addWallSegmentBox(wallGroup, se, op.startM, op.endM, opTop, wallTopM, isSelected);
       }
       cursor = Math.max(cursor, op.endM);
     }
     if (cursor < wallLenM - 0.01) {
-      addWallSegmentBox(wallGroup, se, cursor, wallLenM, 0, ceilingM, isSelected);
+      addWallSegmentBox(wallGroup, se, cursor, wallLenM, wallBotM, wallTopM, isSelected);
     }
     if (wallGroup.children.length > 0) {
       roomGroup.add(wallGroup);

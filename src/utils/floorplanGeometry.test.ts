@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import {
   ALL_DOOR_SWINGS,
   applyAutoCloseToProject,
@@ -11,6 +12,7 @@ import {
   computeSectionElevation,
   computeWallDragResult,
   computeWallSurfaceAreas,
+  createAttachedInteriorWall,
   createPresetSectionLine,
   DEFAULT_FLOORPLAN_LAYERS,
   duplicateElementForPaste,
@@ -22,14 +24,18 @@ import {
   getDefaultLayerIdForKind,
   getDoorSwingLabel,
   getEffectiveLayers,
+  getWallSideSummaryLabel,
   parseDoorSwing,
   resolveElementEffectiveColor,
   resolveElementPlacements,
   rotateElementAngle,
   sanitizeHexColor,
   snapAngleDeg,
+  snapPartitionEndPoint,
+  snapPointToFloorplanWalls,
   solveFloorplan,
 } from './floorplanGeometry';
+import { buildRoomSceneGroup } from './threeSceneBuilder';
 import {
   buildQuotationCsv,
   buildQuotationPlainText,
@@ -1574,3 +1580,144 @@ test('short share link helpers generate compact ?s= URLs and validate IDs safely
   assert.equal(decodedCompact.unit, 'cm');
   assert.equal(decodedCompact.elements.length, CARE_ROOM_PRESET.elements.length);
 });
+
+test('createAttachedInteriorWall, snapping helpers, and dwarf partition walls propagate across 2D, area, elevation, 3D, and shareLink', () => {
+  const solvedBase = solveFloorplan(CARE_ROOM_PRESET);
+  // CARE_ROOM_PRESET is 420x480; edge cw2 is the right outer wall (x=420, y=0..480, outwardNormal=(1,0))
+  const rightWall = solvedBase.solvedEdges.find((e) => e.outwardNormal.x > 0.7)!;
+  assert.ok(rightWall);
+  assert.equal(getWallSideSummaryLabel(rightWall), '右側牆');
+
+  const attachedDwarf = createAttachedInteriorWall({
+    solved: solvedBase,
+    hostWallId: rightWall.id,
+    lengthCm: 150,
+    heightCm: 110,
+    existingWalls: [],
+  });
+  assert.equal(attachedDwarf.startXCm, 420);
+  assert.equal(attachedDwarf.startYCm, 240);
+  assert.equal(attachedDwarf.lengthCm, 150);
+  assert.equal(attachedDwarf.angleDeg, 180);
+  assert.equal(attachedDwarf.heightCm, 110);
+  assert.ok(attachedDwarf.label.includes('矮隔間牆'));
+
+  // Snapping near right wall (x=413, y=205) snaps flush onto x=420
+  const wallSnap = snapPointToFloorplanWalls({
+    rawXCm: 413,
+    rawYCm: 205,
+    solved: solvedBase,
+  });
+  assert.equal(wallSnap.xCm, 420);
+  assert.equal(wallSnap.snappedKind, 'wall');
+  assert.equal(wallSnap.snappedWallId, rightWall.id);
+
+  // Endpoint draw snap snaps near-horizontal angle (177 deg) to exact 180 deg keeping start Y
+  const endSnap = snapPartitionEndPoint({
+    start: { x: 420, y: 240 },
+    rawXCm: 270,
+    rawYCm: 246,
+    solved: solvedBase,
+  });
+  assert.equal(endSnap.yCm, 240);
+  assert.equal(endSnap.xCm, 270);
+
+  // Build project with a 110cm dwarf wall spanning y=240 in front of North wall window/cabinet
+  const projectWithDwarf = {
+    ...CARE_ROOM_PRESET,
+    interiorWalls: [attachedDwarf],
+    elements: [
+      ...CARE_ROOM_PRESET.elements,
+      {
+        id: 'cw1-high-win',
+        kind: 'window' as const,
+        name: '北牆高窗',
+        placement: 'wall' as const,
+        edgeId: 'cw1',
+        offsetCm: 280,
+        widthCm: 110,
+        depthCm: 12,
+        heightCm: 100,
+        elevationCm: 120,
+        side: 'inside' as const,
+      },
+    ],
+  };
+  const solvedDwarf = solveFloorplan(projectWithDwarf);
+  assert.equal(solvedDwarf.solvedInteriorWalls.length, 1);
+  assert.equal(solvedDwarf.solvedInteriorWalls[0].heightCm, 110);
+
+  // Wall surface area reflects 110cm height (not 250cm ceiling height)
+  const placements = resolveElementPlacements(projectWithDwarf.elements, solvedDwarf);
+  const area2Faces = computeWallSurfaceAreas(projectWithDwarf, solvedDwarf, placements, {
+    interiorWallFaces: 2,
+  });
+  const iwItem = area2Faces.items.find((it) => it.wallId === attachedDwarf.id)!;
+  assert.equal(iwItem.heightCm, 110);
+  assert.ok(Math.abs(iwItem.netAreaM2 - (150 * 110 * 2) / 10000) < 0.001);
+
+  // Elevation looking North from y=320: dwarf wall heightCm is 110, AND taller background items behind it stay visible
+  const secSouthToNorth = {
+    id: 'sec-dwarf',
+    label: 'D-D',
+    startXCm: 0,
+    startYCm: 320,
+    endXCm: 420,
+    endYCm: 320,
+    viewDirection: 1 as const,
+  };
+  const elev = computeSectionElevation(projectWithDwarf, solvedDwarf, placements, secSouthToNorth);
+  const dwarfElevWall = elev.walls.find((w) => w.wallId === attachedDwarf.id)!;
+  assert.ok(dwarfElevWall);
+  assert.equal(dwarfElevWall.heightCm, 110);
+  // Taller background window/cabinet on North wall (y=0, top=220 > 110) must NOT be culled by the 110cm dwarf wall
+  assert.ok(elev.openings.some((o) => o.name === '北牆高窗'));
+  assert.ok(elev.furniture.some((f) => f.name.includes('病床') || f.name.includes('置物櫃')));
+
+  // Elevation SVG highlights dwarf partition height
+  const elevSvg = buildElevationSvgString(projectWithDwarf, solvedDwarf, placements, secSouthToNorth, elev);
+  assert.ok(elevSvg.includes('#b45309'));
+  assert.ok(elevSvg.includes('#fef3c7'));
+
+  // End-on view looking East toward the right wall still renders the dwarf wall's thickness profile
+  const secWestToEast = {
+    id: 'sec-dwarf-east',
+    label: 'E-E',
+    startXCm: 200,
+    startYCm: -20,
+    endXCm: 200,
+    endYCm: 500,
+    viewDirection: 1 as const,
+  };
+  const elevEast = computeSectionElevation(projectWithDwarf, solvedDwarf, placements, secWestToEast);
+  const endOnDwarf = elevEast.walls.find((w) => w.wallId === attachedDwarf.id);
+  assert.ok(endOnDwarf, 'end-on dwarf wall should appear in East elevation');
+  assert.equal(endOnDwarf.heightCm, 110);
+  assert.ok(Math.abs((endOnDwarf.sEndCm - endOnDwarf.sStartCm) - projectWithDwarf.wallThicknessCm) < 0.01);
+
+  // 3D room scene builds dwarf partition box at exact 1.10m height (box center y = 0.55m)
+  const roomGroup = new THREE.Group();
+  buildRoomSceneGroup(roomGroup, {
+    project: projectWithDwarf,
+    solved: solvedDwarf,
+    placements,
+    selectedEdgeId: null,
+    selectedElementId: null,
+    wallTransparent: false,
+    showCeiling: false,
+    showWireframe: false,
+    showDimensions: false,
+    isSoftwareGl: true,
+    floorTexture: null,
+  });
+  const dwarfGroup = roomGroup.children.find((c) => c.name.includes(attachedDwarf.label));
+  assert.ok(dwarfGroup, '3D scene contains dwarf partition group');
+  const dwarfMesh = dwarfGroup.children[0] as { position: { y: number } };
+  assert.ok(Math.abs(dwarfMesh.position.y - 0.55) < 0.01);
+
+  // shareLink sanitization preserves interiorWalls heightCm
+  const sanitized = sanitizeSharedProject(projectWithDwarf);
+  assert.ok(sanitized);
+  assert.equal(sanitized.interiorWalls?.[0].heightCm, 110);
+});
+

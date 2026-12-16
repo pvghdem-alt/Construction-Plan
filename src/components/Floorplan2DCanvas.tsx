@@ -16,6 +16,7 @@ import {
   Eye,
   Magnet,
   Lightbulb,
+  PenTool,
 } from 'lucide-react';
 import { isLightingElementKind } from '../utils/firstPersonNavigation';
 import {
@@ -29,11 +30,13 @@ import {
 } from '../utils/customComponentDesigner';
 import type {
   FloorplanProject,
+  InteriorWall,
   Point2D,
   SectionLine,
   SnapGuideLine,
   SolvedFloorplan,
   SolvedElementPlacement,
+  SolvedInteriorWall,
   SolvedWallSegment,
 } from '../types/floorplan';
 import {
@@ -49,10 +52,13 @@ import {
   getDoorSwingLabel,
   getNextSectionLabel,
   getSectionBasis,
+  getWallSideSummaryLabel,
   normalizeAngleDeg,
   parseDoorSwing,
   rotateElementAngle,
   sanitizeHexColor,
+  snapPartitionEndPoint,
+  snapPointToFloorplanWalls,
 } from '../utils/floorplanGeometry';
 
 export interface Floorplan2DHandle {
@@ -69,9 +75,13 @@ interface Floorplan2DCanvasProps {
   selectedElementId: string | null;
   selectedSectionId?: string | null;
   sectionDrawMode?: boolean;
+  partitionDrawMode?: boolean;
+  partitionDrawHeightCm?: number | null;
   magneticSnapEnabled?: boolean;
   readOnly?: boolean;
   onSetSectionDrawMode?: (active: boolean) => void;
+  onSetPartitionDrawMode?: (active: boolean, heightCm?: number | null) => void;
+  onSetPartitionDrawHeightCm?: (heightCm: number | null) => void;
   onToggleMagneticSnap?: () => void;
   onSelectEdge: (edgeId: string | null) => void;
   onSelectElement: (elementId: string | null) => void;
@@ -98,6 +108,10 @@ interface Floorplan2DCanvasProps {
   onFlipSectionDirection?: (sectionId: string) => void;
   onDeleteSectionLine?: (sectionId: string) => void;
   onViewSectionElevation?: (sectionId: string) => void;
+  onCreateInteriorWall?: (wall: InteriorWall) => void;
+  onUpdateInteriorWall?: (wallId: string, patch: Partial<InteriorWall>) => void;
+  onDeleteInteriorWall?: (wallId: string) => void;
+  onGrowPartitionFromWall?: (hostWallId: string, heightCm?: number, lengthCm?: number) => void;
 }
 
 interface LabelBox {
@@ -136,9 +150,13 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       selectedElementId,
       selectedSectionId = null,
       sectionDrawMode = false,
+      partitionDrawMode = false,
+      partitionDrawHeightCm = 110,
       magneticSnapEnabled,
       readOnly = false,
       onSetSectionDrawMode,
+      onSetPartitionDrawMode,
+      onSetPartitionDrawHeightCm,
       onToggleMagneticSnap,
       onSelectEdge,
       onSelectElement,
@@ -161,6 +179,10 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       onFlipSectionDirection,
       onDeleteSectionLine,
       onViewSectionElevation,
+      onCreateInteriorWall,
+      onUpdateInteriorWall,
+      onDeleteInteriorWall,
+      onGrowPartitionFromWall,
     },
     ref
   ) {
@@ -183,6 +205,19 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       startY: number;
       endX: number;
       endY: number;
+    } | null>(null);
+    const [draftPartition, setDraftPartition] = useState<{
+      startX: number;
+      startY: number;
+      endX: number;
+      endY: number;
+      snappedStartKind: 'endpoint' | 'wall' | 'grid' | null;
+      snappedEndKind: 'endpoint' | 'wall' | 'grid' | null;
+    } | null>(null);
+    const [partitionHoverSnap, setPartitionHoverSnap] = useState<{
+      x: number;
+      y: number;
+      kind: 'endpoint' | 'wall' | 'grid' | null;
     } | null>(null);
     const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
     const panMovedRef = useRef(false);
@@ -214,6 +249,21 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       sectionId: string;
       endpoint: 'start' | 'end';
     } | null>(null);
+    const draggingPartitionBodyRef = useRef<{
+      wallId: string;
+      startClientX: number;
+      startClientY: number;
+      origStartX: number;
+      origStartY: number;
+      dx: number;
+      dy: number;
+    } | null>(null);
+    const draggingPartitionEndpointRef = useRef<{
+      wallId: string;
+      endpoint: 'start' | 'end';
+      anchorX: number;
+      anchorY: number;
+    } | null>(null);
     const draggingCrosshairRef = useRef<{
       id: string;
       axis: 'both' | 'u' | 'v';
@@ -225,6 +275,13 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       origU: number;
       origV: number;
     } | null>(null);
+
+    useEffect(() => {
+      if (!partitionDrawMode) {
+        setDraftPartition(null);
+        setPartitionHoverSnap(null);
+      }
+    }, [partitionDrawMode]);
 
     const fitToView = useCallback(() => {
       setZoom(1);
@@ -322,10 +379,14 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       }
 
       const placeSegmentLabel = (se: SolvedWallSegment, isInterior: boolean) => {
+        const dwarfSuffix =
+          isInterior && (se as SolvedInteriorWall).heightCm < project.ceilingHeightCm - 1
+            ? ` · 高${Math.round((se as SolvedInteriorWall).heightCm)}`
+            : '';
         const text = `${se.label.split(' ')[0]} · ${formatDimension(
           se.lengthCm,
           project.unit
-        )}`;
+        )}${dwarfSuffix}`;
         const estWidth = Math.max(58, text.length * 7.2) * s;
         const estHeight = 18 * s;
 
@@ -449,6 +510,27 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       (e: React.PointerEvent<SVGSVGElement>) => {
         if (e.button !== 0) return;
         const target = e.target as HTMLElement;
+        if (!readOnly && partitionDrawMode && onCreateInteriorWall) {
+          const wp = clientToWorldCm(e.clientX, e.clientY);
+          if (wp) {
+            const snap = snapPointToFloorplanWalls({
+              rawXCm: wp.x,
+              rawYCm: wp.y,
+              solved,
+            });
+            setDraftPartition({
+              startX: snap.xCm,
+              startY: snap.yCm,
+              endX: snap.xCm,
+              endY: snap.yCm,
+              snappedStartKind: snap.snappedKind,
+              snappedEndKind: snap.snappedKind,
+            });
+            setPartitionHoverSnap(null);
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }
+          return;
+        }
         if (!readOnly && sectionDrawMode && onCreateSectionLine) {
           const wp = clientToWorldCm(e.clientX, e.clientY);
           if (wp) {
@@ -471,11 +553,55 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
         };
         e.currentTarget.setPointerCapture(e.pointerId);
       },
-      [pan, readOnly, sectionDrawMode, onCreateSectionLine, clientToWorldCm]
+      [
+        pan,
+        readOnly,
+        partitionDrawMode,
+        onCreateInteriorWall,
+        solved,
+        sectionDrawMode,
+        onCreateSectionLine,
+        clientToWorldCm,
+      ]
     );
 
     const handlePointerMove = useCallback(
       (e: React.PointerEvent<SVGSVGElement>) => {
+        if (draftPartition) {
+          const wp = clientToWorldCm(e.clientX, e.clientY);
+          if (wp) {
+            const snapped = snapPartitionEndPoint({
+              start: { x: draftPartition.startX, y: draftPartition.startY },
+              rawXCm: wp.x,
+              rawYCm: wp.y,
+              solved,
+            });
+            setDraftPartition((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    endX: snapped.xCm,
+                    endY: snapped.yCm,
+                    snappedEndKind: snapped.snappedKind,
+                  }
+                : null
+            );
+          }
+          return;
+        }
+
+        if (!readOnly && partitionDrawMode) {
+          const wp = clientToWorldCm(e.clientX, e.clientY);
+          if (wp) {
+            const snap = snapPointToFloorplanWalls({
+              rawXCm: wp.x,
+              rawYCm: wp.y,
+              solved,
+            });
+            setPartitionHoverSnap({ x: snap.xCm, y: snap.yCm, kind: snap.snappedKind });
+          }
+        }
+
         if (draftSection) {
           const wp = clientToWorldCm(e.clientX, e.clientY);
           if (wp) {
@@ -488,6 +614,40 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
             setDraftSection((prev) =>
               prev ? { ...prev, endX: snapped.x, endY: snapped.y } : null
             );
+          }
+          return;
+        }
+
+        if (draggingPartitionEndpointRef.current && onUpdateInteriorWall) {
+          const ep = draggingPartitionEndpointRef.current;
+          const wp = clientToWorldCm(e.clientX, e.clientY);
+          if (wp) {
+            const snapped = snapPartitionEndPoint({
+              start: { x: ep.anchorX, y: ep.anchorY },
+              rawXCm: wp.x,
+              rawYCm: wp.y,
+              solved,
+              excludeWallId: ep.wallId,
+            });
+            const nextStart =
+              ep.endpoint === 'start'
+                ? { x: snapped.xCm, y: snapped.yCm }
+                : { x: ep.anchorX, y: ep.anchorY };
+            const nextEnd =
+              ep.endpoint === 'end'
+                ? { x: snapped.xCm, y: snapped.yCm }
+                : { x: ep.anchorX, y: ep.anchorY };
+            const vx = nextEnd.x - nextStart.x;
+            const vy = nextEnd.y - nextStart.y;
+            const lengthCm = Math.max(10, Math.round(Math.hypot(vx, vy) * 10) / 10);
+            const angleDeg =
+              Math.round(normalizeAngleDeg((Math.atan2(vy, vx) * 180) / Math.PI) * 10) / 10;
+            onUpdateInteriorWall(ep.wallId, {
+              startXCm: Math.round(nextStart.x * 10) / 10,
+              startYCm: Math.round(nextStart.y * 10) / 10,
+              lengthCm,
+              angleDeg,
+            });
           }
           return;
         }
@@ -561,6 +721,53 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
         const scaleY = viewMetrics.vbH / Math.max(1, rect.height);
         const scale = Math.max(scaleX, scaleY);
 
+        if (draggingPartitionBodyRef.current && onUpdateInteriorWall) {
+          const body = draggingPartitionBodyRef.current;
+          const dxCm = (e.clientX - body.startClientX) * scale;
+          const dyCm = (e.clientY - body.startClientY) * scale;
+          const rawStartX = body.origStartX + dxCm;
+          const rawStartY = body.origStartY + dyCm;
+          const snapActive = effectiveSnapEnabled && !e.shiftKey && !e.altKey;
+          if (!snapActive) {
+            onUpdateInteriorWall(body.wallId, {
+              startXCm: Math.round(rawStartX * 10) / 10,
+              startYCm: Math.round(rawStartY * 10) / 10,
+            });
+            return;
+          }
+          const startSnap = snapPointToFloorplanWalls({
+            rawXCm: rawStartX,
+            rawYCm: rawStartY,
+            solved,
+            excludeWallId: body.wallId,
+          });
+          if (startSnap.snappedKind !== 'grid') {
+            onUpdateInteriorWall(body.wallId, {
+              startXCm: startSnap.xCm,
+              startYCm: startSnap.yCm,
+            });
+            return;
+          }
+          const endSnap = snapPointToFloorplanWalls({
+            rawXCm: rawStartX + body.dx,
+            rawYCm: rawStartY + body.dy,
+            solved,
+            excludeWallId: body.wallId,
+          });
+          if (endSnap.snappedKind !== 'grid') {
+            onUpdateInteriorWall(body.wallId, {
+              startXCm: Math.round((endSnap.xCm - body.dx) * 10) / 10,
+              startYCm: Math.round((endSnap.yCm - body.dy) * 10) / 10,
+            });
+            return;
+          }
+          onUpdateInteriorWall(body.wallId, {
+            startXCm: startSnap.xCm,
+            startYCm: startSnap.yCm,
+          });
+          return;
+        }
+
         if (draggingElRef.current) {
           const drag = draggingElRef.current;
           const dxCm = (e.clientX - drag.startClientX) * scale;
@@ -626,6 +833,9 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
         });
       },
       [
+        draftPartition,
+        readOnly,
+        partitionDrawMode,
         draftSection,
         isDragging,
         viewMetrics.vbW,
@@ -642,11 +852,44 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
         onDetachWallElement,
         onRotateElement,
         onUpdateSectionLine,
+        onUpdateInteriorWall,
         onUpdateElementClearanceOffsets,
       ]
     );
 
     const handlePointerUp = useCallback(() => {
+      if (draftPartition && onCreateInteriorWall) {
+        const dx = draftPartition.endX - draftPartition.startX;
+        const dy = draftPartition.endY - draftPartition.startY;
+        const len = Math.hypot(dx, dy);
+        if (len >= 15) {
+          const angleDeg =
+            Math.round(normalizeAngleDeg((Math.atan2(dy, dx) * 180) / Math.PI) * 10) / 10;
+          const nextIdx = (project.interiorWalls?.length ?? 0) + 1;
+          const isDwarf =
+            partitionDrawHeightCm !== null &&
+            partitionDrawHeightCm !== undefined &&
+            partitionDrawHeightCm < project.ceilingHeightCm - 1;
+          const newWall: InteriorWall = {
+            id: `iw-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            label: isDwarf ? `I${nextIdx} 矮隔間牆` : `I${nextIdx} 隔間牆`,
+            startXCm: Math.round(draftPartition.startX * 10) / 10,
+            startYCm: Math.round(draftPartition.startY * 10) / 10,
+            lengthCm: Math.round(len * 10) / 10,
+            angleDeg,
+            hasWall: true,
+            ...(isDwarf && partitionDrawHeightCm ? { heightCm: partitionDrawHeightCm } : {}),
+          };
+          onCreateInteriorWall(newWall);
+        }
+        setDraftPartition(null);
+        suppressNextSvgClickRef.current = true;
+        requestAnimationFrame(() => {
+          suppressNextSvgClickRef.current = false;
+        });
+        return;
+      }
+
       if (draftSection && onCreateSectionLine) {
         const len = Math.hypot(
           draftSection.endX - draftSection.startX,
@@ -680,6 +923,8 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
         draggingElRef.current ||
           rotatingElRef.current ||
           draggingSectionEndpointRef.current ||
+          draggingPartitionBodyRef.current ||
+          draggingPartitionEndpointRef.current ||
           draggingCrosshairRef.current
       );
       const hadPanMove = panMovedRef.current;
@@ -701,8 +946,15 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       draggingElRef.current = null;
       rotatingElRef.current = null;
       draggingSectionEndpointRef.current = null;
+      draggingPartitionBodyRef.current = null;
+      draggingPartitionEndpointRef.current = null;
       draggingCrosshairRef.current = null;
     }, [
+      draftPartition,
+      project.interiorWalls?.length,
+      project.ceilingHeightCm,
+      partitionDrawHeightCm,
+      onCreateInteriorWall,
       draftSection,
       project.sectionLines,
       onCreateSectionLine,
@@ -799,7 +1051,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
         <svg
           ref={svgRef}
           className={`w-full h-full ${
-            sectionDrawMode
+            sectionDrawMode || partitionDrawMode
               ? 'cursor-crosshair'
               : isDragging
                 ? 'cursor-grabbing'
@@ -958,21 +1210,45 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               />
             ))}
 
-          {/* Interior Partition Walls (房中房 / 室內隔間牆) */}
+          {/* Interior Partition Walls (房中房 / 室內隔間牆 / 矮隔間牆) */}
           {solved.solvedInteriorWalls.map((iw) => {
             const isSelected = selectedEdgeId === iw.id;
-            const innerWallStroke = Math.max(5, wallStroke * 0.85);
+            const isDwarf = iw.heightCm < project.ceilingHeightCm - 1;
+            const innerWallStroke = Math.max(5, wallStroke * (isDwarf ? 0.72 : 0.85));
             const interiorCoreColor =
-              sanitizeHexColor(project.wallColor) || DEFAULT_INTERIOR_WALL_CORE_2D_COLOR;
+              sanitizeHexColor(project.wallColor) ||
+              (isDwarf ? '#fef3c7' : DEFAULT_INTERIOR_WALL_CORE_2D_COLOR);
+            const rawIw = (project.interiorWalls ?? []).find((w) => w.id === iw.id);
             return (
               <g
                 key={`iw-${iw.id}`}
                 data-interactive="true"
-                className="cursor-pointer"
+                data-testid={`interior-wall-${iw.id}`}
+                className={!readOnly && onUpdateInteriorWall && !partitionDrawMode ? 'cursor-move' : 'cursor-pointer'}
+                onPointerDown={(e) => {
+                  if (e.button !== 0 || readOnly || partitionDrawMode || sectionDrawMode) return;
+                  e.stopPropagation();
+                  onSelectEdge(iw.id);
+                  onSelectElement(null);
+                  onSelectSection?.(null);
+                  if (onUpdateInteriorWall && rawIw) {
+                    onBeginElementInteraction?.();
+                    draggingPartitionBodyRef.current = {
+                      wallId: iw.id,
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      origStartX: rawIw.startXCm,
+                      origStartY: rawIw.startYCm,
+                      dx: iw.end.x - iw.start.x,
+                      dy: iw.end.y - iw.start.y,
+                    };
+                  }
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   onSelectEdge(iw.id);
                   onSelectElement(null);
+                  onSelectSection?.(null);
                 }}
               >
                 <line
@@ -991,7 +1267,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                       y1={iw.start.y}
                       x2={iw.end.x}
                       y2={iw.end.y}
-                      stroke={isSelected ? '#1d4ed8' : '#334155'}
+                      stroke={isSelected ? '#1d4ed8' : isDwarf ? '#b45309' : '#334155'}
                       strokeWidth={innerWallStroke}
                       strokeLinecap="square"
                     />
@@ -1004,6 +1280,17 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                       strokeWidth={Math.max(2, innerWallStroke - 4)}
                       strokeLinecap="square"
                     />
+                    {isDwarf && (
+                      <line
+                        x1={iw.start.x}
+                        y1={iw.start.y}
+                        x2={iw.end.x}
+                        y2={iw.end.y}
+                        stroke={isSelected ? '#1d4ed8' : '#b45309'}
+                        strokeWidth={1.3 * s}
+                        strokeDasharray={`${5 * s} ${3 * s}`}
+                      />
+                    )}
                   </>
                 ) : (
                   <line
@@ -1015,6 +1302,52 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                     strokeWidth={2 * s}
                     strokeDasharray={`${6 * s} ${4 * s}`}
                   />
+                )}
+                {isSelected && !readOnly && onUpdateInteriorWall && (
+                  <g data-export-exclude="true">
+                    {(
+                      [
+                        {
+                          ep: 'start' as const,
+                          x: iw.start.x,
+                          y: iw.start.y,
+                          anchorX: iw.end.x,
+                          anchorY: iw.end.y,
+                        },
+                        {
+                          ep: 'end' as const,
+                          x: iw.end.x,
+                          y: iw.end.y,
+                          anchorX: iw.start.x,
+                          anchorY: iw.start.y,
+                        },
+                      ]
+                    ).map((node) => (
+                      <circle
+                        key={`iw-handle-${iw.id}-${node.ep}`}
+                        data-interactive="true"
+                        data-testid={`partition-handle-${node.ep}`}
+                        cx={node.x}
+                        cy={node.y}
+                        r={8.5 * s}
+                        fill="#2563eb"
+                        stroke="#ffffff"
+                        strokeWidth={2 * s}
+                        className="cursor-crosshair"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          onBeginElementInteraction?.();
+                          draggingPartitionEndpointRef.current = {
+                            wallId: iw.id,
+                            endpoint: node.ep,
+                            anchorX: node.anchorX,
+                            anchorY: node.anchorY,
+                          };
+                          e.currentTarget.setPointerCapture?.(e.pointerId);
+                        }}
+                      />
+                    ))}
+                  </g>
                 )}
               </g>
             );
@@ -3753,6 +4086,94 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
             );
           })}
 
+          {/* Partition Hover Snap Ring While in Partition Draw Mode */}
+          {partitionDrawMode && !draftPartition && partitionHoverSnap && (
+            <g className="pointer-events-none" data-export-exclude="true">
+              <circle
+                cx={partitionHoverSnap.x}
+                cy={partitionHoverSnap.y}
+                r={(partitionHoverSnap.kind !== 'grid' ? 10 : 6) * s}
+                fill="none"
+                stroke={partitionHoverSnap.kind !== 'grid' ? '#d97706' : '#4f46e5'}
+                strokeWidth={2 * s}
+              />
+              <circle
+                cx={partitionHoverSnap.x}
+                cy={partitionHoverSnap.y}
+                r={3.5 * s}
+                fill={partitionHoverSnap.kind !== 'grid' ? '#d97706' : '#4f46e5'}
+              />
+            </g>
+          )}
+
+          {/* Draft Partition Wall While Drawing */}
+          {draftPartition && (
+            <g className="pointer-events-none" data-export-exclude="true">
+              <line
+                x1={draftPartition.startX}
+                y1={draftPartition.startY}
+                x2={draftPartition.endX}
+                y2={draftPartition.endY}
+                stroke={partitionDrawHeightCm ? '#b45309' : '#4338ca'}
+                strokeWidth={Math.max(5, wallStroke * 0.8)}
+                strokeLinecap="square"
+                strokeOpacity="0.85"
+              />
+              <circle
+                cx={draftPartition.startX}
+                cy={draftPartition.startY}
+                r={7 * s}
+                fill={draftPartition.snappedStartKind !== 'grid' ? '#d97706' : '#4338ca'}
+                stroke="#ffffff"
+                strokeWidth={2 * s}
+              />
+              <circle
+                cx={draftPartition.endX}
+                cy={draftPartition.endY}
+                r={7 * s}
+                fill={draftPartition.snappedEndKind !== 'grid' ? '#d97706' : '#4338ca'}
+                stroke="#ffffff"
+                strokeWidth={2 * s}
+              />
+              {(() => {
+                const len = Math.hypot(
+                  draftPartition.endX - draftPartition.startX,
+                  draftPartition.endY - draftPartition.startY
+                );
+                if (len < 10) return null;
+                const mx = (draftPartition.startX + draftPartition.endX) * 0.5;
+                const my = (draftPartition.startY + draftPartition.endY) * 0.5 - 18 * s;
+                const hTag = partitionDrawHeightCm ? ` · 高${partitionDrawHeightCm}cm` : ' · 全高';
+                const txt = `${formatDimension(Math.round(len), project.unit)}${hTag}`;
+                const bw = Math.max(70, txt.length * 7.2 + 12) * s;
+                return (
+                  <g>
+                    <rect
+                      x={mx - bw * 0.5}
+                      y={my - 10 * s}
+                      width={bw}
+                      height={20 * s}
+                      rx={4 * s}
+                      fill="#1e293b"
+                    />
+                    <text
+                      x={mx}
+                      y={my}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fill="#ffffff"
+                      fontSize={10 * s}
+                      fontWeight="700"
+                      className="font-mono tabular-nums"
+                    >
+                      {txt}
+                    </text>
+                  </g>
+                );
+              })()}
+            </g>
+          )}
+
           {/* Draft Section Cut Line While Drawing */}
           {draftSection && (
             <g className="pointer-events-none" data-export-exclude="true">
@@ -3824,6 +4245,46 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               type="button"
               onClick={() => onSetSectionDrawMode?.(false)}
               className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-white text-[11px]"
+            >
+              取消 (Esc)
+            </button>
+          </div>
+        )}
+
+        {/* Partition Wall Draw Mode Top Prompt Banner */}
+        {partitionDrawMode && (
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-slate-900 text-white px-3.5 py-1.5 rounded-lg shadow-md text-xs font-semibold flex flex-wrap items-center gap-2 max-w-[95%]">
+            <span className="whitespace-nowrap">
+              畫隔間牆：點選牆面或空白處拖曳拉出（自動磁吸貼牆）
+            </span>
+            <div className="flex items-center gap-1">
+              {[
+                { label: '矮牆 90', h: 90 },
+                { label: '矮牆 110', h: 110 },
+                { label: '矮牆 120', h: 120 },
+                { label: '全高', h: null },
+              ].map((preset) => {
+                const active = partitionDrawHeightCm === preset.h;
+                return (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => onSetPartitionDrawHeightCm?.(preset.h)}
+                    className={`px-2 py-0.5 rounded text-[11px] transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-amber-500 text-slate-950 font-bold'
+                        : 'bg-white/15 hover:bg-white/25 text-white'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => onSetPartitionDrawMode?.(false)}
+              className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-white text-[11px] whitespace-nowrap"
             >
               取消 (Esc)
             </button>
@@ -4030,51 +4491,178 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               const selectedSection = selectedSectionId
                 ? (project.sectionLines ?? []).find((s) => s.id === selectedSectionId)
                 : null;
-              if (!selectedSection) return null;
+              if (selectedSection) {
+                return (
+                  <div className="flex flex-wrap items-center gap-1.5 bg-white/95 border border-rose-200 rounded-lg px-2.5 py-1.5 shadow-sm">
+                    <span className="text-xs font-semibold text-rose-700 mr-1">
+                      剖面線 {selectedSection.label}
+                    </span>
+                    {!readOnly && onFlipSectionDirection && (
+                      <button
+                        type="button"
+                        onClick={() => onFlipSectionDirection(selectedSection.id)}
+                        className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <ArrowLeftRight className="w-3 h-3" />
+                        <span>反轉方向</span>
+                      </button>
+                    )}
+                    {onViewSectionElevation && (
+                      <button
+                        type="button"
+                        onClick={() => onViewSectionElevation(selectedSection.id)}
+                        className="flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>檢視立面圖</span>
+                      </button>
+                    )}
+                    {!readOnly && onDeleteSectionLine && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSectionLine(selectedSection.id)}
+                        aria-label={`刪除剖面線 ${selectedSection.label}`}
+                        className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-red-50 text-red-600 hover:bg-red-100 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>刪除</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              }
 
-              return (
-                <div className="flex flex-wrap items-center gap-1.5 bg-white/95 border border-rose-200 rounded-lg px-2.5 py-1.5 shadow-sm">
-                  <span className="text-xs font-semibold text-rose-700 mr-1">
-                    剖面線 {selectedSection.label}
-                  </span>
-                  {!readOnly && onFlipSectionDirection && (
+              const selectedInteriorWall = selectedEdgeId
+                ? solved.solvedInteriorWalls.find((iw) => iw.id === selectedEdgeId)
+                : null;
+              if (selectedInteriorWall) {
+                const effectiveH = selectedInteriorWall.heightCm;
+                const isDwarf = effectiveH < project.ceilingHeightCm - 1;
+                return (
+                  <div
+                    data-testid="selected-interior-wall-hud"
+                    className="flex flex-wrap items-center gap-1.5 bg-white/95 border border-indigo-200 rounded-lg px-2.5 py-1.5 shadow-sm"
+                  >
+                    <span className="text-xs font-semibold text-indigo-800 mr-1">
+                      {selectedInteriorWall.label} · {formatDimension(selectedInteriorWall.lengthCm, project.unit)}
+                    </span>
+                    {!readOnly && onUpdateInteriorWall && (
+                      <>
+                        {[90, 110, 120, 150].map((hVal) => (
+                          <button
+                            key={hVal}
+                            type="button"
+                            onClick={() =>
+                              onUpdateInteriorWall(selectedInteriorWall.id, { heightCm: hVal })
+                            }
+                            className={`px-2 py-1 rounded text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                              Math.round(effectiveH) === hVal
+                                ? 'bg-amber-600 text-white border-amber-600'
+                                : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                            }`}
+                          >
+                            矮牆 {hVal}cm
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateInteriorWall(selectedInteriorWall.id, { heightCm: undefined })
+                          }
+                          className={`px-2 py-1 rounded text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                            !isDwarf
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+                          }`}
+                        >
+                          全高 ({Math.round(project.ceilingHeightCm)}cm)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateInteriorWall(selectedInteriorWall.id, {
+                              angleDeg: (selectedInteriorWall.effectiveAngleDeg + 90) % 360,
+                            })
+                          }
+                          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <RotateCw className="w-3 h-3" />
+                          <span>旋轉 90°</span>
+                        </button>
+                      </>
+                    )}
+                    {!readOnly && onDeleteInteriorWall && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteInteriorWall(selectedInteriorWall.id)}
+                        aria-label={`刪除隔間牆 ${selectedInteriorWall.label}`}
+                        className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-red-50 text-red-600 hover:bg-red-100 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>刪除</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
+              const selectedOuterEdge = selectedEdgeId
+                ? solved.solvedEdges.find((se) => se.id === selectedEdgeId)
+                : null;
+              if (selectedOuterEdge && !readOnly && onGrowPartitionFromWall) {
+                return (
+                  <div
+                    data-testid="selected-outer-wall-hud"
+                    className="flex flex-wrap items-center gap-1.5 bg-white/95 border border-blue-200 rounded-lg px-2.5 py-1.5 shadow-sm"
+                  >
+                    <span className="text-xs font-semibold text-slate-800 mr-1">
+                      {selectedOuterEdge.label}（{getWallSideSummaryLabel(selectedOuterEdge)} ·{' '}
+                      {formatDimension(selectedOuterEdge.lengthCm, project.unit)}）
+                    </span>
                     <button
                       type="button"
-                      onClick={() => onFlipSectionDirection(selectedSection.id)}
-                      className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+                      data-testid="grow-dwarf-partition-btn"
+                      onClick={() => onGrowPartitionFromWall(selectedOuterEdge.id, 110, 150)}
+                      className="px-2.5 py-1 rounded text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0"
                     >
-                      <ArrowLeftRight className="w-3 h-3" />
-                      <span>反轉方向</span>
+                      + 長出矮隔間牆 (110cm)
                     </button>
-                  )}
-                  {onViewSectionElevation && (
                     <button
                       type="button"
-                      onClick={() => onViewSectionElevation(selectedSection.id)}
-                      className="flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 transition-colors whitespace-nowrap shrink-0"
+                      data-testid="grow-full-partition-btn"
+                      onClick={() => onGrowPartitionFromWall(selectedOuterEdge.id, undefined, 150)}
+                      className="px-2.5 py-1 rounded text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 transition-colors whitespace-nowrap shrink-0"
                     >
-                      <Eye className="w-3 h-3" />
-                      <span>檢視立面圖</span>
+                      + 長出隔間牆 (全高)
                     </button>
-                  )}
-                  {!readOnly && onDeleteSectionLine && (
-                    <button
-                      type="button"
-                      onClick={() => onDeleteSectionLine(selectedSection.id)}
-                      aria-label={`刪除剖面線 ${selectedSection.label}`}
-                      className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-red-50 text-red-600 hover:bg-red-100 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>刪除</span>
-                    </button>
-                  )}
-                </div>
-              );
+                  </div>
+                );
+              }
+
+              return null;
             })()}
           </div>
 
           {/* Bottom-Right Subtle Blueprint Canvas Controls */}
           <div className="pointer-events-auto ml-auto shrink-0 flex items-center gap-1.5 bg-white/95 border border-slate-200 rounded-lg p-1 shadow-sm">
+            {!readOnly && onSetPartitionDrawMode && (
+              <button
+                type="button"
+                data-testid="toggle-partition-draw-btn"
+                onClick={() => onSetPartitionDrawMode(!partitionDrawMode)}
+                aria-pressed={partitionDrawMode}
+                aria-label="在平面圖直接繪製隔間牆"
+                title="直接在平面圖拖曳畫出隔間牆或矮隔間牆"
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  partitionDrawMode
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
+                }`}
+              >
+                <PenTool className="w-3.5 h-3.5" />
+                <span>畫隔間牆</span>
+              </button>
+            )}
             {!readOnly && onSetSectionDrawMode && (
               <button
                 type="button"

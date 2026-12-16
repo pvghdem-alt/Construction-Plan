@@ -307,7 +307,14 @@ const COMPONENT_ALLOWED_CATEGORIES = new Set([
 const COMPONENT_ALLOWED_SHAPES = new Set(['box', 'cylinder', 'sphere', 'cone', 'torus']);
 const COMPONENT_ALLOWED_FINISHES = new Set(['matte', 'wood', 'metal', 'glass']);
 
-const COMPONENT_DESIGN_PROMPT = `你是一位資深的 3D 工業設計與室內空間 CAD 建模師。請根據使用者的文字敘述，設計一個結構合理、比例真實、具備多組件細節的 3D 空間元件模型。
+const COMPONENT_ALLOWED_IMAGE_MIMES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+]);
+
+const COMPONENT_DESIGN_PROMPT = `你是一位資深的 3D 工業設計與室內空間 CAD 建模師。請根據使用者的文字敘述與（若有提供的）參考圖片，設計一個結構合理、比例真實、具備多組件細節的 3D 空間元件模型。
+若使用者附上了參考圖片，請仔細辨識圖片中物件的輪廓比例、主要結構組件（例如桌面/櫃體/腳架/門片/抽屜/靠背/把手/燈罩）、材質質感與主要色系，將其精確拆解還原為下方的 3D 幾何組件；若同時有文字補充（如指定尺寸或局部修改），以文字指定的數值優先。
 
 座標與單位規範（全部使用公分 cm）：
 1. **原點與包圍盒**：
@@ -339,9 +346,20 @@ async function callComponentModel(
   userPrompt: string,
   categoryHint?: string,
   currentComponent?: unknown,
+  referenceImage?: { mimeType: string; dataBase64: string },
   abortSignal?: AbortSignal
 ) {
-  const parts: Array<{ text: string }> = [{ text: COMPONENT_DESIGN_PROMPT }];
+  const parts: Array<
+    { text: string } | { inlineData: { mimeType: string; data: string } }
+  > = [{ text: COMPONENT_DESIGN_PROMPT }];
+  if (referenceImage) {
+    parts.push({
+      inlineData: {
+        mimeType: referenceImage.mimeType,
+        data: referenceImage.dataBase64,
+      },
+    });
+  }
   if (categoryHint && COMPONENT_ALLOWED_CATEGORIES.has(categoryHint)) {
     parts.push({ text: `建議元件分類：${categoryHint}` });
   }
@@ -352,7 +370,11 @@ async function callComponentModel(
       ).slice(0, 12000)}`,
     });
   }
-  parts.push({ text: `使用者需求敘述：\n${userPrompt}` });
+  parts.push({
+    text: userPrompt
+      ? `使用者需求敘述：\n${userPrompt}`
+      : '請依上方參考圖片的外觀輪廓、比例、結構組件與材質色彩，建立對應的 3D 空間元件模型。',
+  });
 
   return ai.models.generateContent({
     model,
@@ -456,10 +478,13 @@ async function generateComponentWithRetry(
   ai: GoogleGenAI,
   userPrompt: string,
   categoryHint?: string,
-  currentComponent?: unknown
+  currentComponent?: unknown,
+  referenceImage?: { mimeType: string; dataBase64: string }
 ) {
   let lastErr: unknown;
   const now = Date.now();
+  const primaryTimeoutMs = referenceImage ? 22000 : 12000;
+  const fallbackTimeoutMs = referenceImage ? 28000 : 22000;
 
   if (now >= hydrogenComponentCooldownUntil) {
     try {
@@ -469,7 +494,8 @@ async function generateComponentWithRetry(
         userPrompt,
         categoryHint,
         currentComponent,
-        AbortSignal.timeout(12000)
+        referenceImage,
+        AbortSignal.timeout(primaryTimeoutMs)
       );
     } catch (err) {
       lastErr = err;
@@ -487,7 +513,8 @@ async function generateComponentWithRetry(
       userPrompt,
       categoryHint,
       currentComponent,
-      AbortSignal.timeout(22000)
+      referenceImage,
+      AbortSignal.timeout(fallbackTimeoutMs)
     );
   } catch (fallbackErr) {
     // If cooldown skipped hydrogen and flash-lite hit a transient error, give hydrogen one fresh try
@@ -499,7 +526,8 @@ async function generateComponentWithRetry(
         userPrompt,
         categoryHint,
         currentComponent,
-        AbortSignal.timeout(15000)
+        referenceImage,
+        AbortSignal.timeout(primaryTimeoutMs + 4000)
       );
     }
     throw lastErr ?? fallbackErr;
@@ -663,10 +691,32 @@ async function createServer() {
 
   app.post('/api/generate-component', async (req, res) => {
     try {
-      const { prompt, categoryHint, currentComponent } = req.body ?? {};
+      const { prompt, categoryHint, currentComponent, referenceImage } = req.body ?? {};
       const promptText = typeof prompt === 'string' ? prompt.trim() : '';
-      if (promptText.length < 2) {
-        res.status(400).json({ error: '請輸入至少 2 個字的元件設計描述。' });
+
+      let resolvedRefImage: { mimeType: string; dataBase64: string } | undefined;
+      if (referenceImage && typeof referenceImage === 'object') {
+        const refRec = referenceImage as { mimeType?: unknown; dataBase64?: unknown };
+        const rawMime = typeof refRec.mimeType === 'string' ? refRec.mimeType.trim().toLowerCase() : '';
+        const rawB64 = typeof refRec.dataBase64 === 'string' ? refRec.dataBase64.trim() : '';
+        if (!COMPONENT_ALLOWED_IMAGE_MIMES.has(rawMime)) {
+          res.status(400).json({
+            error: '參考圖片格式不支援，請貼上或上傳 JPG、PNG 或 WebP 圖片。',
+          });
+          return;
+        }
+        const cleanB64 = rawB64.includes(',') ? rawB64.split(',').pop() || '' : rawB64;
+        if (cleanB64.length < 16 || cleanB64.length > 15_000_000) {
+          res.status(400).json({
+            error: '參考圖片內容無效或檔案過大（請小於 10 MB）。',
+          });
+          return;
+        }
+        resolvedRefImage = { mimeType: rawMime, dataBase64: cleanB64 };
+      }
+
+      if (promptText.length < 2 && !resolvedRefImage) {
+        res.status(400).json({ error: '請輸入至少 2 個字的元件設計描述，或貼上／上傳參考圖片。' });
         return;
       }
       if (promptText.length > 1000) {
@@ -683,11 +733,14 @@ async function createServer() {
         return;
       }
 
+      const effectivePrompt =
+        promptText || '請依參考圖片的外觀輪廓、比例、結構組件與材質色彩還原 3D 元件';
       const aiResponse = await generateComponentWithRetry(
         ai,
-        promptText,
+        effectivePrompt,
         typeof categoryHint === 'string' ? categoryHint : undefined,
-        currentComponent
+        currentComponent,
+        resolvedRefImage
       );
       const rawText = (aiResponse.text ?? '').trim();
       if (!rawText) {
@@ -696,7 +749,10 @@ async function createServer() {
       }
 
       const parsed = JSON.parse(rawText) as Record<string, unknown>;
-      const component = sanitizeGeneratedComponentResponse(parsed, promptText);
+      const component = sanitizeGeneratedComponentResponse(
+        parsed,
+        promptText || '依據參考圖片生成'
+      );
       if (!component) {
         res.status(422).json({
           error: 'AI 產生的幾何組件為空，請嘗試補充尺寸、形狀或材質描述後再生成一次。',

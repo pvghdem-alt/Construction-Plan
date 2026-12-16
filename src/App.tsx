@@ -96,6 +96,7 @@ import type {
   CustomComponentTemplate,
   FloorplanElement,
   FloorplanProject,
+  InteriorWall,
   QuoteLineItem,
   SectionLine,
   ViewMode,
@@ -104,6 +105,7 @@ import {
   applyAutoCloseToProject,
   applyLayersToPlacements,
   computeWallSurfaceAreas,
+  createAttachedInteriorWall,
   duplicateElementForPaste,
   flipDoorSwing,
   formatDimension,
@@ -225,6 +227,8 @@ export default function App() {
     () => initialShared.project.sectionLines?.[0]?.id ?? null
   );
   const [sectionDrawMode, setSectionDrawMode] = useState(false);
+  const [partitionDrawMode, setPartitionDrawMode] = useState(false);
+  const [partitionDrawHeightCm, setPartitionDrawHeightCm] = useState<number | null>(110);
   const [magneticSnapEnabled, setMagneticSnapEnabled] = useState(true);
   const [showDimensions3D, setShowDimensions3D] = useState(true);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
@@ -965,6 +969,95 @@ export default function App() {
     [setProject]
   );
 
+  const handleSetSectionDrawMode = useCallback((active: boolean) => {
+    setSectionDrawMode(active);
+    if (active) setPartitionDrawMode(false);
+  }, []);
+
+  const handleSetPartitionDrawMode = useCallback((active: boolean, heightCm?: number | null) => {
+    setPartitionDrawMode(active);
+    if (heightCm !== undefined) {
+      setPartitionDrawHeightCm(heightCm);
+    }
+    if (active) setSectionDrawMode(false);
+  }, []);
+
+  const handleCreateInteriorWall = useCallback(
+    (wall: InteriorWall) => {
+      setProject((prev) => ({
+        ...prev,
+        interiorWalls: [...(prev.interiorWalls ?? []), wall],
+      }));
+      setSelectedEdgeId(wall.id);
+      setSelectedElementId(null);
+      setSelectedSectionId(null);
+      setPartitionDrawMode(false);
+      showToast(`已新增${wall.heightCm !== undefined ? ` ${Math.round(wall.heightCm)}cm 矮` : ''}隔間牆 ${wall.label}`);
+    },
+    [setProject, showToast]
+  );
+
+  const handleUpdateInteriorWall = useCallback(
+    (wallId: string, patch: Partial<InteriorWall>) => {
+      const apply = interactionBaselineRef.current ? previewProject : setProject;
+      apply((prev) => ({
+        ...prev,
+        interiorWalls: (prev.interiorWalls ?? []).map((w) =>
+          w.id === wallId ? { ...w, ...patch } : w
+        ),
+      }));
+    },
+    [previewProject, setProject]
+  );
+
+  const handleDeleteInteriorWall = useCallback(
+    (wallId: string) => {
+      setProject((prev) => {
+        const remainingIw = (prev.interiorWalls ?? []).filter((w) => w.id !== wallId);
+        const fallbackId = prev.edges[0]?.id ?? remainingIw[0]?.id ?? '';
+        return {
+          ...prev,
+          interiorWalls: remainingIw,
+          elements: prev.elements
+            .map((el) => (el.edgeId === wallId ? { ...el, edgeId: fallbackId } : el))
+            .filter((el) => el.edgeId !== ''),
+        };
+      });
+      setSelectedEdgeId((curr) => (curr === wallId ? null : curr));
+      showToast('已刪除隔間牆');
+    },
+    [setProject, showToast]
+  );
+
+  const handleGrowPartitionFromWall = useCallback(
+    (hostWallId: string, heightCm?: number, lengthCm = 150) => {
+      const currentProj = projectRef.current;
+      const currentSolved = solveFloorplan(currentProj);
+      const created = createAttachedInteriorWall({
+        solved: currentSolved,
+        hostWallId,
+        lengthCm,
+        heightCm,
+        existingWalls: currentProj.interiorWalls,
+      });
+      setProject((prev) => ({
+        ...prev,
+        interiorWalls: [...(prev.interiorWalls ?? []), created],
+      }));
+      setSelectedEdgeId(created.id);
+      setSelectedElementId(null);
+      setSelectedSectionId(null);
+      const hostLabel =
+        [...currentSolved.solvedEdges, ...currentSolved.solvedInteriorWalls].find(
+          (w) => w.id === hostWallId
+        )?.label ?? '牆面';
+      showToast(
+        `已從「${hostLabel}」新增${heightCm !== undefined ? ` ${Math.round(heightCm)}cm 矮` : ''}隔間牆`
+      );
+    },
+    [setProject, showToast]
+  );
+
   const handleViewSectionElevation = useCallback((sectionId: string) => {
     setSelectedSectionId(sectionId);
     setViewMode('elevation');
@@ -1255,9 +1348,10 @@ export default function App() {
         return;
       }
 
-      if (e.key === 'Escape' && sectionDrawMode) {
+      if (e.key === 'Escape' && (sectionDrawMode || partitionDrawMode)) {
         e.preventDefault();
         setSectionDrawMode(false);
+        setPartitionDrawMode(false);
         return;
       }
 
@@ -1333,6 +1427,7 @@ export default function App() {
     wallAreaModalOpen,
     editingElementId,
     sectionDrawMode,
+    partitionDrawMode,
     selectedElementId,
     selectedSectionId,
     selectedEdgeId,
@@ -1586,6 +1681,12 @@ export default function App() {
               onAddCustomComponent={handleInsertCustomComponent}
               onOpenAiComponentStudio={handleOpenAiComponentStudio}
               onCollapseSidebar={() => setLeftSidebarCollapsed(true)}
+              onStartPartitionDraw={(heightCm) => {
+                setViewMode('2d');
+                setMobilePanel('canvas');
+                handleSetPartitionDrawMode(true, heightCm ?? null);
+              }}
+              onGrowPartitionFromWall={handleGrowPartitionFromWall}
             />
           )}
         </div>
@@ -1820,10 +1921,14 @@ export default function App() {
                 selectedElementId={selectedElementId}
                 selectedSectionId={selectedSectionId}
                 sectionDrawMode={isReadOnly ? false : sectionDrawMode}
+                partitionDrawMode={isReadOnly ? false : partitionDrawMode}
+                partitionDrawHeightCm={partitionDrawHeightCm}
                 readOnly={isReadOnly}
                 magneticSnapEnabled={magneticSnapEnabled}
                 onToggleMagneticSnap={() => setMagneticSnapEnabled((v) => !v)}
-                onSetSectionDrawMode={isReadOnly ? undefined : setSectionDrawMode}
+                onSetSectionDrawMode={isReadOnly ? undefined : handleSetSectionDrawMode}
+                onSetPartitionDrawMode={isReadOnly ? undefined : handleSetPartitionDrawMode}
+                onSetPartitionDrawHeightCm={isReadOnly ? undefined : setPartitionDrawHeightCm}
                 onSelectEdge={setSelectedEdgeId}
                 onSelectElement={setSelectedElementId}
                 onSelectSection={setSelectedSectionId}
@@ -1847,6 +1952,10 @@ export default function App() {
                 onFlipSectionDirection={isReadOnly ? undefined : handleFlipSectionDirection}
                 onDeleteSectionLine={isReadOnly ? undefined : handleDeleteSectionLine}
                 onViewSectionElevation={handleViewSectionElevation}
+                onCreateInteriorWall={isReadOnly ? undefined : handleCreateInteriorWall}
+                onUpdateInteriorWall={isReadOnly ? undefined : handleUpdateInteriorWall}
+                onDeleteInteriorWall={isReadOnly ? undefined : handleDeleteInteriorWall}
+                onGrowPartitionFromWall={isReadOnly ? undefined : handleGrowPartitionFromWall}
               />
             )}
 
@@ -1875,10 +1984,14 @@ export default function App() {
                     selectedElementId={selectedElementId}
                     selectedSectionId={selectedSectionId}
                     sectionDrawMode={isReadOnly ? false : sectionDrawMode}
+                    partitionDrawMode={isReadOnly ? false : partitionDrawMode}
+                    partitionDrawHeightCm={partitionDrawHeightCm}
                     readOnly={isReadOnly}
                     magneticSnapEnabled={magneticSnapEnabled}
                     onToggleMagneticSnap={() => setMagneticSnapEnabled((v) => !v)}
-                    onSetSectionDrawMode={isReadOnly ? undefined : setSectionDrawMode}
+                    onSetSectionDrawMode={isReadOnly ? undefined : handleSetSectionDrawMode}
+                    onSetPartitionDrawMode={isReadOnly ? undefined : handleSetPartitionDrawMode}
+                    onSetPartitionDrawHeightCm={isReadOnly ? undefined : setPartitionDrawHeightCm}
                     onSelectEdge={setSelectedEdgeId}
                     onSelectElement={setSelectedElementId}
                     onSelectSection={setSelectedSectionId}
@@ -1902,6 +2015,10 @@ export default function App() {
                     onFlipSectionDirection={isReadOnly ? undefined : handleFlipSectionDirection}
                     onDeleteSectionLine={isReadOnly ? undefined : handleDeleteSectionLine}
                     onViewSectionElevation={handleViewSectionElevation}
+                    onCreateInteriorWall={isReadOnly ? undefined : handleCreateInteriorWall}
+                    onUpdateInteriorWall={isReadOnly ? undefined : handleUpdateInteriorWall}
+                    onDeleteInteriorWall={isReadOnly ? undefined : handleDeleteInteriorWall}
+                    onGrowPartitionFromWall={isReadOnly ? undefined : handleGrowPartitionFromWall}
                   />
                 </div>
                 <div className="min-h-0 relative">

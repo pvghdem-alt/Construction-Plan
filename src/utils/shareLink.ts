@@ -135,18 +135,28 @@ export function sanitizeSharedProject(raw: unknown): FloorplanProject | null {
     ? rec.interiorWalls
         .slice(0, 40)
         .filter((w): w is Record<string, unknown> => Boolean(w) && typeof w === 'object')
-        .map((w, idx) => ({
-          id: clampString(w.id, `iw-${idx + 1}`, 64),
-          label: clampString(w.label, `I${idx + 1}`, 80),
-          startXCm: Math.round(finiteOr(w.startXCm, 0) * 10) / 10,
-          startYCm: Math.round(finiteOr(w.startYCm, 0) * 10) / 10,
-          lengthCm: Math.max(1, Math.min(50000, finiteOr(w.lengthCm, 100))),
-          angleDeg: ((finiteOr(w.angleDeg, 0) % 360) + 360) % 360,
-          hasWall: w.hasWall !== false,
-          ...(typeof w.note === 'string' && w.note.trim()
-            ? { note: w.note.trim().slice(0, 200) }
-            : {}),
-        }))
+        .map((w, idx) => {
+          const rawH = typeof w.heightCm === 'number' && Number.isFinite(w.heightCm)
+            ? Math.max(10, Math.min(1000, Math.round(w.heightCm * 10) / 10))
+            : undefined;
+          const rawElev = typeof w.elevationCm === 'number' && Number.isFinite(w.elevationCm)
+            ? Math.max(0, Math.min(1000, Math.round(w.elevationCm * 10) / 10))
+            : undefined;
+          return {
+            id: clampString(w.id, `iw-${idx + 1}`, 64),
+            label: clampString(w.label, `I${idx + 1}`, 80),
+            startXCm: Math.round(finiteOr(w.startXCm, 0) * 10) / 10,
+            startYCm: Math.round(finiteOr(w.startYCm, 0) * 10) / 10,
+            lengthCm: Math.max(1, Math.min(50000, finiteOr(w.lengthCm, 100))),
+            angleDeg: ((finiteOr(w.angleDeg, 0) % 360) + 360) % 360,
+            ...(rawH !== undefined ? { heightCm: rawH } : {}),
+            ...(rawElev !== undefined && rawElev > 0 ? { elevationCm: rawElev } : {}),
+            hasWall: w.hasWall !== false,
+            ...(typeof w.note === 'string' && w.note.trim()
+              ? { note: w.note.trim().slice(0, 200) }
+              : {}),
+          };
+        })
     : [];
 
   const elements: FloorplanElement[] = Array.isArray(rec.elements)

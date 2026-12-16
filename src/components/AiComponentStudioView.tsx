@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   CopyPlus,
   Database,
   FolderPlus,
+  ImagePlus,
   Loader2,
   Pencil,
   Plus,
@@ -154,6 +155,13 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
   );
   const [promptInput, setPromptInput] = useState<string>(draft.prompt);
   const [categoryHint, setCategoryHint] = useState<string>('');
+  const [referenceImage, setReferenceImage] = useState<{
+    mimeType: string;
+    dataUrl: string;
+    label: string;
+  } | null>(null);
+  const [isDraggingImage, setIsDraggingImage] = useState(false);
+  const refImageInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedPartId, setSelectedPartId] = useState<string | null>(
     () => draft.spec.parts[0]?.id ?? null
   );
@@ -162,6 +170,77 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [dbSearch, setDbSearch] = useState('');
   const [dbCategoryFilter, setDbCategoryFilter] = useState<'all' | ElementCategoryId>('all');
+
+  const processReferenceImageFile = useCallback(async (file: File, sourceLabel?: string) => {
+    const validMimes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+    const fallbackMime = file.type && validMimes.has(file.type) ? file.type : 'image/png';
+    if (file.type && !file.type.startsWith('image/')) {
+      setGenerateError('請貼上或上傳 JPG、PNG 或 WebP 圖片檔案。');
+      return;
+    }
+    try {
+      const rawDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('read_failed'));
+        reader.readAsDataURL(file);
+      });
+
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const imageEl = new Image();
+        imageEl.onload = () => resolve(imageEl);
+        imageEl.onerror = () => reject(new Error('decode_failed'));
+        imageEl.src = rawDataUrl;
+      });
+
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(1, img.width, img.height));
+      const targetW = Math.max(1, Math.round(img.width * scale));
+      const targetH = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      let finalDataUrl = rawDataUrl;
+      let finalMime = fallbackMime;
+      if (ctx) {
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        finalMime = fallbackMime === 'image/png' && rawDataUrl.length < 1_500_000
+          ? 'image/png'
+          : 'image/jpeg';
+        finalDataUrl = canvas.toDataURL(finalMime, 0.88);
+      }
+      setReferenceImage({
+        mimeType: finalMime,
+        dataUrl: finalDataUrl,
+        label: sourceLabel || file.name || '剪貼簿參考圖片',
+      });
+      setGenerateError(null);
+    } catch {
+      setGenerateError('無法讀取參考圖片，請改用 JPG、PNG 或 WebP 格式重試。');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (readOnly) return;
+    const handleWindowPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            void processReferenceImageFile(file, '剪貼簿貼上參考圖');
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', handleWindowPaste);
+    return () => window.removeEventListener('paste', handleWindowPaste);
+  }, [readOnly, processReferenceImageFile]);
 
   useEffect(() => {
     if (editingElement && editingElement.customComponentSpec) {
@@ -250,8 +329,8 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
 
   const handleGenerate = async (mode: 'new' | 'refine') => {
     const trimmed = promptInput.trim();
-    if (trimmed.length < 2) {
-      setGenerateError('請輸入至少 2 個字的元件描述。');
+    if (trimmed.length < 2 && !referenceImage) {
+      setGenerateError('請輸入至少 2 個字的元件描述，或貼上／上傳一張參考圖片。');
       return;
     }
     setGenerateError(null);
@@ -262,6 +341,14 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
       const payload: Record<string, unknown> = {
         prompt: trimmed,
         ...(categoryHint ? { categoryHint } : {}),
+        ...(referenceImage
+          ? {
+              referenceImage: {
+                mimeType: referenceImage.mimeType,
+                dataBase64: referenceImage.dataUrl,
+              },
+            }
+          : {}),
       };
       if (mode === 'refine') {
         payload.currentComponent = {
@@ -303,7 +390,7 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
         editingTemplateId: mode === 'refine' ? prev.editingTemplateId : null,
         name: sanitized.name,
         category: sanitized.category,
-        prompt: trimmed,
+        prompt: trimmed || sanitized.prompt || '依據參考圖片生成',
         widthCm: sanitized.widthCm,
         depthCm: sanitized.depthCm,
         heightCm: sanitized.heightCm,
@@ -500,14 +587,14 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-          {/* AI Text Prompt Section */}
+          {/* AI Text Prompt + Reference Image Section */}
           <div className="p-2.5 rounded-lg border border-indigo-200 bg-indigo-50/40 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <label
                 htmlFor="ai-component-prompt"
                 className="text-xs font-bold text-indigo-950"
               >
-                用文字描述您想生成的空間元件
+                用文字描述或貼上參考圖生成元件
               </label>
               <select
                 aria-label="指定元件分類提示"
@@ -532,9 +619,94 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
               disabled={readOnly || isGenerating}
               value={promptInput}
               onChange={(e) => setPromptInput(e.target.value)}
-              placeholder="例如：一張 160x85cm 的北歐實木長餐桌，搭配黑色金屬斜角桌腳；或描述尺寸、形狀、材質、顏色與細節結構..."
+              placeholder="輸入文字描述（例如：160x85cm 實木長餐桌），或直接按 Ctrl+V 貼上參考圖片／截圖（可搭配文字補充尺寸）..."
               className="w-full px-2.5 py-1.5 text-xs bg-white border border-indigo-200 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 resize-y"
             />
+
+            {/* Reference Image Paste / Upload / Preview */}
+            {!readOnly && (
+              <div>
+                <input
+                  ref={refImageInputRef}
+                  data-testid="ai-reference-image-input"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      void processReferenceImageFile(file);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+                {referenceImage ? (
+                  <div
+                    data-testid="ai-reference-image-preview"
+                    className="flex items-center gap-2.5 p-1.5 rounded-md border border-indigo-300 bg-white"
+                  >
+                    <img
+                      src={referenceImage.dataUrl}
+                      alt="元件參考圖片預覽"
+                      className="w-12 h-12 object-cover rounded border border-slate-200 shrink-0 bg-slate-50"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11px] font-semibold text-indigo-950 truncate">
+                        {referenceImage.label}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        生成時將分析圖片輪廓、組件結構與色系
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="remove-reference-image-btn"
+                      aria-label="移除參考圖"
+                      disabled={isGenerating}
+                      onClick={() => setReferenceImage(null)}
+                      className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDraggingImage(true);
+                    }}
+                    onDragLeave={() => setIsDraggingImage(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDraggingImage(false);
+                      const file = e.dataTransfer.files?.[0];
+                      if (file) {
+                        void processReferenceImageFile(file);
+                      }
+                    }}
+                    className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-dashed transition-colors ${
+                      isDraggingImage
+                        ? 'border-indigo-500 bg-indigo-100/70'
+                        : 'border-indigo-300/90 bg-white/80 hover:border-indigo-400'
+                    }`}
+                  >
+                    <span className="text-[11px] text-slate-600 truncate">
+                      支援 Ctrl+V 貼上截圖／拖曳參考圖
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="upload-reference-image-btn"
+                      disabled={isGenerating}
+                      onClick={() => refImageInputRef.current?.click()}
+                      className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <ImagePlus className="w-3 h-3" />
+                      <span>選擇參考圖</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Quick Prompt Examples */}
             <div className="flex flex-wrap gap-1">
@@ -586,7 +758,7 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
                   className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-md text-xs font-semibold bg-white text-indigo-800 border border-indigo-300 hover:bg-indigo-50 disabled:opacity-55 transition-colors whitespace-nowrap"
                 >
                   <Wand2 className="w-3.5 h-3.5" />
-                  <span>AI 依文字微調</span>
+                  <span>AI 依圖文微調</span>
                 </button>
               </div>
             )}
