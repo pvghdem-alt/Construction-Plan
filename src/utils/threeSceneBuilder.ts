@@ -197,10 +197,16 @@ function createDimensionBadgeSprite(
 
 export interface DoorSceneHandle {
   elementId: string;
-  mode: 'swing' | 'sliding';
+  mode: 'swing' | 'sliding' | 'double';
   pivot?: THREE.Group;
   closedAngleRad?: number;
   openAngleRad?: number;
+  leftPivot?: THREE.Group;
+  rightPivot?: THREE.Group;
+  leftClosedRad?: number;
+  leftOpenRad?: number;
+  rightClosedRad?: number;
+  rightOpenRad?: number;
   slidingPanel?: THREE.Mesh;
   pullHandle?: THREE.Mesh;
   hangers?: Array<{ mesh: THREE.Mesh; offsetX: number }>;
@@ -261,6 +267,17 @@ export function applyDoorOpenProgress(handle: DoorSceneHandle, progress: number)
     handle.pivot.rotation.y = THREE.MathUtils.lerp(
       handle.closedAngleRad ?? 0,
       handle.openAngleRad ?? 0,
+      p
+    );
+  } else if (handle.mode === 'double' && handle.leftPivot && handle.rightPivot) {
+    handle.leftPivot.rotation.y = THREE.MathUtils.lerp(
+      handle.leftClosedRad ?? 0,
+      handle.leftOpenRad ?? 0,
+      p
+    );
+    handle.rightPivot.rotation.y = THREE.MathUtils.lerp(
+      handle.rightClosedRad ?? 0,
+      handle.rightOpenRad ?? 0,
       p
     );
   } else if (handle.mode === 'sliding' && handle.slidingPanel) {
@@ -667,12 +684,30 @@ export function buildRoomSceneGroup(
       ? new THREE.MeshStandardMaterial({
           color: customHex,
           roughness:
-            element.kind === 'toilet' || element.kind === 'urinal' || element.kind === 'sink'
+            element.kind === 'toilet' ||
+            element.kind === 'accessible_toilet' ||
+            element.kind === 'urinal' ||
+            element.kind === 'sink' ||
+            element.kind === 'accessible_sink'
               ? 0.22
-              : element.kind === 'sofa' || element.kind === 'chair' || element.kind === 'bed_curtain'
-                ? 0.82
-                : 0.52,
-          metalness: element.kind === 'shower' ? 0.65 : 0.04,
+              : element.kind === 'bathroom_mirror'
+                ? 0.1
+                : element.kind === 'grab_bar_vertical' ||
+                    element.kind === 'grab_bar_l' ||
+                    element.kind === 'grab_bar_horizontal'
+                  ? 0.24
+                  : element.kind === 'sofa' || element.kind === 'chair' || element.kind === 'bed_curtain'
+                    ? 0.82
+                    : 0.52,
+          metalness:
+            element.kind === 'shower' ||
+            element.kind === 'grab_bar_vertical' ||
+            element.kind === 'grab_bar_l' ||
+            element.kind === 'grab_bar_horizontal'
+              ? 0.72
+              : element.kind === 'bathroom_mirror'
+                ? 0.75
+                : 0.04,
           ...(element.kind === 'bed_curtain' ? { side: THREE.DoubleSide } : {}),
         })
       : null;
@@ -808,6 +843,98 @@ export function buildRoomSceneGroup(
           closedPanelX,
           openPanelX,
           handleOffsetX,
+          currentProgress: initProgress,
+        };
+        applyDoorOpenProgress(doorHandle, initProgress);
+        handles.doors.push(doorHandle);
+      } else if (doorMode === 'double') {
+        const halfLeafW = Math.max(0.16, (leafW - 0.008) * 0.5);
+        const leftHingeX = -wM * 0.5 + jambT;
+        const rightHingeX = wM * 0.5 - jambT;
+        const leafMat = useSelectTint ? selectedAccentMat : customMat ?? doorLeafMat;
+
+        const leftPivot = new THREE.Group();
+        leftPivot.position.set(leftHingeX, 0.015, 0);
+        const leftLeaf = new THREE.Mesh(
+          new THREE.BoxGeometry(halfLeafW, leafH, 0.042),
+          leafMat
+        );
+        leftLeaf.position.set(halfLeafW * 0.5, leafH * 0.5, 0);
+        leftLeaf.castShadow = !isSoftwareGl;
+        leftLeaf.userData.spaceInteractElementId = element.id;
+        leftPivot.add(leftLeaf);
+        handles.interactableMeshes.push(leftLeaf);
+
+        const leftHandle = new THREE.Mesh(
+          new THREE.BoxGeometry(0.1, 0.024, 0.085),
+          metalMat
+        );
+        leftHandle.position.set(halfLeafW - 0.075, Math.min(1.02, leafH * 0.48), 0);
+        leftHandle.userData.spaceInteractElementId = element.id;
+        leftPivot.add(leftHandle);
+        handles.interactableMeshes.push(leftHandle);
+        doorGroup.add(leftPivot);
+
+        const rightPivot = new THREE.Group();
+        rightPivot.position.set(rightHingeX, 0.015, 0);
+        const rightLeaf = new THREE.Mesh(
+          new THREE.BoxGeometry(halfLeafW, leafH, 0.042),
+          leafMat
+        );
+        rightLeaf.position.set(-halfLeafW * 0.5, leafH * 0.5, 0);
+        rightLeaf.castShadow = !isSoftwareGl;
+        rightLeaf.userData.spaceInteractElementId = element.id;
+        rightPivot.add(rightLeaf);
+        handles.interactableMeshes.push(rightLeaf);
+
+        const rightHandle = new THREE.Mesh(
+          new THREE.BoxGeometry(0.1, 0.024, 0.085),
+          metalMat
+        );
+        rightHandle.position.set(-halfLeafW + 0.075, Math.min(1.02, leafH * 0.48), 0);
+        rightHandle.userData.spaceInteractElementId = element.id;
+        rightPivot.add(rightHandle);
+        handles.interactableMeshes.push(rightHandle);
+        doorGroup.add(rightPivot);
+
+        // Twin floor swing arc indicators
+        const arcSegs = 14;
+        const arcLineMat = new THREE.LineBasicMaterial({
+          color: 0x3b82f6,
+          transparent: true,
+          opacity: 0.45,
+        });
+        const leftArcPts: THREE.Vector3[] = [];
+        const rightArcPts: THREE.Vector3[] = [];
+        for (let i = 0; i <= arcSegs; i++) {
+          const theta = (i / arcSegs) * (Math.PI * 0.5);
+          leftArcPts.push(
+            new THREE.Vector3(
+              leftHingeX + halfLeafW * Math.cos(theta),
+              0.008,
+              swingDirLocalZ * halfLeafW * Math.sin(theta)
+            )
+          );
+          rightArcPts.push(
+            new THREE.Vector3(
+              rightHingeX - halfLeafW * Math.cos(theta),
+              0.008,
+              swingDirLocalZ * halfLeafW * Math.sin(theta)
+            )
+          );
+        }
+        doorGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(leftArcPts), arcLineMat));
+        doorGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(rightArcPts), arcLineMat));
+
+        const doorHandle: DoorSceneHandle = {
+          elementId: element.id,
+          mode: 'double',
+          leftPivot,
+          rightPivot,
+          leftClosedRad: 0,
+          leftOpenRad: -swingDirLocalZ * 1.48,
+          rightClosedRad: 0,
+          rightOpenRad: swingDirLocalZ * 1.48,
           currentProgress: initProgress,
         };
         applyDoorOpenProgress(doorHandle, initProgress);
@@ -1596,6 +1723,368 @@ export function buildRoomSceneGroup(
       sinkGroup.add(faucetSpout);
 
       roomGroup.add(sinkGroup);
+    } else if (element.kind === 'bedside_table') {
+      const bstGroup = new THREE.Group();
+      bstGroup.name = element.name;
+      const normalDir = pl.facingNormal;
+      bstGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
+      bstGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
+
+      const legH = Math.min(0.12, hM * 0.22);
+      const topT = 0.03;
+      const bodyH = Math.max(0.18, hM - legH - topT);
+      const legR = 0.02;
+      const activeBodyMat = useSelectTint ? selectedAccentMat : customMat ?? cabBodyMat;
+      const activeTopMat = useSelectTint ? selectedAccentMat : customMat ?? tableTopMat;
+      const activeDrawerMat = useSelectTint ? selectedAccentMat : customDarkMat ?? cabDoorMat;
+
+      for (const [lx, lz] of [
+        [-wM * 0.5 + 0.035, -dM * 0.5 + 0.035],
+        [wM * 0.5 - 0.035, -dM * 0.5 + 0.035],
+        [-wM * 0.5 + 0.035, dM * 0.5 - 0.035],
+        [wM * 0.5 - 0.035, dM * 0.5 - 0.035],
+      ]) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(legR, legR * 0.8, legH, 10), darkLegMat);
+        leg.position.set(lx, legH * 0.5, lz);
+        leg.castShadow = !isSoftwareGl;
+        bstGroup.add(leg);
+      }
+
+      const bodyMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(0.12, wM - 0.02), bodyH, Math.max(0.12, dM - 0.02)),
+        activeBodyMat
+      );
+      bodyMesh.position.set(0, legH + bodyH * 0.5, -0.006);
+      bodyMesh.castShadow = !isSoftwareGl;
+      bodyMesh.receiveShadow = !isSoftwareGl;
+      bstGroup.add(bodyMesh);
+
+      const topSlab = new THREE.Mesh(
+        new THREE.BoxGeometry(wM, topT, dM),
+        activeTopMat
+      );
+      topSlab.position.set(0, legH + bodyH + topT * 0.5, 0);
+      topSlab.castShadow = !isSoftwareGl;
+      bstGroup.add(topSlab);
+
+      const drawerH = Math.max(0.08, bodyH * 0.38);
+      for (const dyRatio of [0.72, 0.28]) {
+        const dFace = new THREE.Mesh(
+          new THREE.BoxGeometry(Math.max(0.08, wM - 0.05), drawerH, 0.018),
+          activeDrawerMat
+        );
+        dFace.position.set(0, legH + bodyH * dyRatio, dM * 0.5 - 0.012);
+        bstGroup.add(dFace);
+
+        const pull = new THREE.Mesh(new THREE.BoxGeometry(Math.min(0.12, wM * 0.35), 0.014, 0.016), metalMat);
+        pull.position.set(0, legH + bodyH * dyRatio, dM * 0.5 + 0.004);
+        bstGroup.add(pull);
+      }
+
+      roomGroup.add(bstGroup);
+    } else if (element.kind === 'accessible_toilet') {
+      const accToiletGroup = new THREE.Group();
+      accToiletGroup.name = element.name;
+      const normalDir = pl.facingNormal;
+      accToiletGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
+      accToiletGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
+
+      const activeCeramic = useSelectTint ? selectedAccentMat : customMat ?? ceramicMat;
+      const activeRail = useSelectTint ? selectedAccentMat : metalMat;
+      const tankD = Math.min(0.22, dM * 0.31);
+      const tankW = Math.min(0.42, wM * 0.58);
+      const tankH = Math.max(0.32, hM - 0.42);
+      const seatH = Math.min(0.45, Math.max(0.38, hM * 0.56));
+
+      const tank = new THREE.Mesh(new THREE.BoxGeometry(tankW, tankH, tankD), activeCeramic);
+      tank.position.set(0, seatH - 0.03 + tankH * 0.5, -dM * 0.5 + tankD * 0.5 + 0.01);
+      tank.castShadow = !isSoftwareGl;
+      accToiletGroup.add(tank);
+
+      const tankLid = new THREE.Mesh(new THREE.BoxGeometry(tankW + 0.016, 0.025, tankD + 0.016), activeCeramic);
+      tankLid.position.set(0, seatH - 0.03 + tankH + 0.0125, -dM * 0.5 + tankD * 0.5 + 0.01);
+      accToiletGroup.add(tankLid);
+
+      const bowlZ = -dM * 0.5 + tankD + (dM - tankD) * 0.5;
+      const bowlRx = Math.min(0.19, wM * 0.28);
+      const pedestal = new THREE.Mesh(
+        new THREE.CylinderGeometry(bowlRx * 0.8, bowlRx * 0.7, seatH * 0.7, 16),
+        activeCeramic
+      );
+      pedestal.position.set(0, seatH * 0.35, bowlZ - 0.02);
+      pedestal.scale.set(1, 1, 1.25);
+      accToiletGroup.add(pedestal);
+
+      const bowlRim = new THREE.Mesh(
+        new THREE.CylinderGeometry(bowlRx, bowlRx * 0.8, seatH * 0.34, 18),
+        activeCeramic
+      );
+      bowlRim.position.set(0, seatH * 0.83, bowlZ);
+      bowlRim.scale.set(1, 1, 1.24);
+      accToiletGroup.add(bowlRim);
+
+      const seatRing = new THREE.Mesh(
+        new THREE.CylinderGeometry(bowlRx * 0.96, bowlRx * 0.96, 0.026, 18),
+        activeCeramic
+      );
+      seatRing.position.set(0, seatH + 0.013, bowlZ);
+      seatRing.scale.set(1, 1, 1.22);
+      accToiletGroup.add(seatRing);
+
+      const bowlWater = new THREE.Mesh(
+        new THREE.CylinderGeometry(bowlRx * 0.64, bowlRx * 0.48, 0.01, 14),
+        waterAccentMat
+      );
+      bowlWater.position.set(0, seatH + 0.024, bowlZ);
+      bowlWater.scale.set(1, 1, 1.15);
+      accToiletGroup.add(bowlWater);
+
+      // Bilateral accessible stainless safety grab rails with floor front posts
+      const railOffsetX = Math.max(bowlRx + 0.09, wM * 0.5 - 0.045);
+      const railY = seatH + 0.28;
+      const railLen = Math.max(0.35, dM - 0.08);
+      const railR = 0.018;
+      const barGeo = new THREE.CylinderGeometry(railR, railR, railLen, 12);
+      const postGeo = new THREE.CylinderGeometry(railR, railR, railY, 12);
+      const flangeGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.01, 14);
+      for (const sx of [-1, 1]) {
+        const rx = sx * railOffsetX;
+        const hBar = new THREE.Mesh(barGeo, activeRail);
+        hBar.rotation.x = Math.PI * 0.5;
+        hBar.position.set(rx, railY, -dM * 0.5 + railLen * 0.5 + 0.02);
+        hBar.castShadow = !isSoftwareGl;
+        accToiletGroup.add(hBar);
+
+        const vPost = new THREE.Mesh(postGeo, activeRail);
+        vPost.position.set(rx, railY * 0.5, -dM * 0.5 + railLen);
+        vPost.castShadow = !isSoftwareGl;
+        accToiletGroup.add(vPost);
+
+        const wallFlange = new THREE.Mesh(flangeGeo, activeRail);
+        wallFlange.rotation.x = Math.PI * 0.5;
+        wallFlange.position.set(rx, railY, -dM * 0.5 + 0.015);
+        accToiletGroup.add(wallFlange);
+
+        const floorFlange = new THREE.Mesh(flangeGeo, activeRail);
+        floorFlange.position.set(rx, 0.005, -dM * 0.5 + railLen);
+        accToiletGroup.add(floorFlange);
+      }
+
+      roomGroup.add(accToiletGroup);
+    } else if (element.kind === 'accessible_sink') {
+      const accSinkGroup = new THREE.Group();
+      accSinkGroup.name = element.name;
+      const normalDir = pl.facingNormal;
+      accSinkGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
+      accSinkGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
+
+      const activeCeramic = useSelectTint ? selectedAccentMat : customMat ?? ceramicMat;
+      const activeRail = useSelectTint ? selectedAccentMat : metalMat;
+      const basinTopY = hM;
+      const slabT = 0.055;
+      const apronH = 0.085;
+      const innerSlabW = Math.max(0.32, wM - 0.14);
+      const innerSlabD = Math.max(0.28, dM - 0.08);
+
+      // Wall-hung shallow accessible ceramic slab (open knee clearance underneath!)
+      const counterSlab = new THREE.Mesh(
+        new THREE.BoxGeometry(innerSlabW, slabT, innerSlabD),
+        activeCeramic
+      );
+      counterSlab.position.set(0, basinTopY - slabT * 0.5, -dM * 0.5 + innerSlabD * 0.5);
+      counterSlab.castShadow = !isSoftwareGl;
+      accSinkGroup.add(counterSlab);
+
+      const apron = new THREE.Mesh(
+        new THREE.BoxGeometry(innerSlabW * 0.92, apronH, innerSlabD * 0.85),
+        activeCeramic
+      );
+      apron.position.set(0, basinTopY - slabT - apronH * 0.5, -dM * 0.5 + innerSlabD * 0.44);
+      accSinkGroup.add(apron);
+
+      const basinWater = new THREE.Mesh(
+        new THREE.BoxGeometry(innerSlabW * 0.68, 0.012, innerSlabD * 0.56),
+        waterAccentMat
+      );
+      basinWater.position.set(0, basinTopY + 0.004, -dM * 0.5 + innerSlabD * 0.52);
+      accSinkGroup.add(basinWater);
+
+      // Set-back wall-mounted P-trap (preserving open wheelchair knee clearance)
+      const drainDrop = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.18, 10), activeRail);
+      drainDrop.position.set(0, basinTopY - slabT - apronH - 0.09, -dM * 0.5 + 0.14);
+      accSinkGroup.add(drainDrop);
+      const drainBack = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.15, 10), activeRail);
+      drainBack.rotation.x = Math.PI * 0.5;
+      drainBack.position.set(0, basinTopY - slabT - apronH - 0.18, -dM * 0.5 + 0.075);
+      accSinkGroup.add(drainBack);
+
+      // Single-lever accessible faucet
+      const faucetStem = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.13, 10), activeRail);
+      faucetStem.position.set(0, basinTopY + 0.065, -dM * 0.5 + 0.055);
+      accSinkGroup.add(faucetStem);
+      const faucetSpout = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.018, 0.12), activeRail);
+      faucetSpout.position.set(0, basinTopY + 0.125, -dM * 0.5 + 0.105);
+      accSinkGroup.add(faucetSpout);
+      const leverHandle = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.014, 0.13), activeRail);
+      leverHandle.position.set(0.035, basinTopY + 0.09, -dM * 0.5 + 0.08);
+      accSinkGroup.add(leverHandle);
+
+      // Bilateral stainless U-shaped perimeter grab bars (side arms + front curved/straight guard rails + wall/floor posts)
+      const railR = 0.017;
+      const railY = basinTopY + 0.02;
+      const sideX = wM * 0.5 - 0.025;
+      const sideLen = dM - 0.04;
+      const sideGeo = new THREE.CylinderGeometry(railR, railR, sideLen, 12);
+      const frontPostGeo = new THREE.CylinderGeometry(railR, railR, railY, 12);
+      const flangeGeo = new THREE.CylinderGeometry(0.034, 0.034, 0.01, 14);
+      for (const sx of [-1, 1]) {
+        const rx = sx * sideX;
+        const sideRail = new THREE.Mesh(sideGeo, activeRail);
+        sideRail.rotation.x = Math.PI * 0.5;
+        sideRail.position.set(rx, railY, 0);
+        sideRail.castShadow = !isSoftwareGl;
+        accSinkGroup.add(sideRail);
+
+        const fPost = new THREE.Mesh(frontPostGeo, activeRail);
+        fPost.position.set(rx, railY * 0.5, dM * 0.5 - 0.03);
+        accSinkGroup.add(fPost);
+
+        const wallF = new THREE.Mesh(flangeGeo, activeRail);
+        wallF.rotation.x = Math.PI * 0.5;
+        wallF.position.set(rx, railY, -dM * 0.5 + 0.01);
+        accSinkGroup.add(wallF);
+
+        const floorF = new THREE.Mesh(flangeGeo, activeRail);
+        floorF.position.set(rx, 0.005, dM * 0.5 - 0.03);
+        accSinkGroup.add(floorF);
+      }
+      // Side-front corner wrap bars leaving center clear or slight front rail guard
+      const cornerBarW = Math.max(0.08, (wM - innerSlabW) * 0.5 + 0.04);
+      for (const sx of [-1, 1]) {
+        const cBar = new THREE.Mesh(
+          new THREE.CylinderGeometry(railR, railR, cornerBarW, 10),
+          activeRail
+        );
+        cBar.rotation.z = Math.PI * 0.5;
+        cBar.position.set(sx * (sideX - cornerBarW * 0.5), railY, dM * 0.5 - 0.03);
+        accSinkGroup.add(cBar);
+      }
+
+      roomGroup.add(accSinkGroup);
+    } else if (element.kind === 'bathroom_mirror') {
+      const mirrorGroup = new THREE.Group();
+      mirrorGroup.name = element.name;
+      const normalDir = pl.facingNormal;
+      mirrorGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
+      mirrorGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
+
+      const frameMat = useSelectTint ? selectedAccentMat : customDarkMat ?? metalMat;
+      const mirrorGlassMat = customMat
+        ? customMat
+        : new THREE.MeshStandardMaterial({
+            color: 0xdbeafe,
+            roughness: 0.06,
+            metalness: 0.88,
+          });
+      const frameT = 0.024;
+      const backBoard = new THREE.Mesh(
+        new THREE.BoxGeometry(wM, hM, Math.max(0.018, dM * 0.6)),
+        frameMat
+      );
+      backBoard.position.set(0, hM * 0.5, -dM * 0.2);
+      backBoard.castShadow = !isSoftwareGl;
+      mirrorGroup.add(backBoard);
+
+      const glassPane = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(0.08, wM - frameT * 2), Math.max(0.08, hM - frameT * 2), Math.max(0.012, dM * 0.45)),
+        useSelectTint ? selectedAccentMat : mirrorGlassMat
+      );
+      glassPane.position.set(0, hM * 0.5, dM * 0.15);
+      mirrorGroup.add(glassPane);
+
+      roomGroup.add(mirrorGroup);
+    } else if (
+      element.kind === 'grab_bar_vertical' ||
+      element.kind === 'grab_bar_horizontal' ||
+      element.kind === 'grab_bar_l'
+    ) {
+      const grabGroup = new THREE.Group();
+      grabGroup.name = element.name;
+      const normalDir = pl.facingNormal;
+      grabGroup.position.set(pl.boxCenter.x * CM_TO_M, elevM, pl.boxCenter.y * CM_TO_M);
+      grabGroup.rotation.y = Math.atan2(normalDir.x, normalDir.y);
+
+      const activeRail = useSelectTint ? selectedAccentMat : customMat ?? metalMat;
+      const barR = 0.017;
+      const flangeGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.012, 16);
+      const railFrontZ = Math.max(0.035, dM * 0.5 - 0.02);
+      const wallBackZ = -dM * 0.5 + 0.01;
+      const standoffLen = Math.max(0.04, railFrontZ - wallBackZ);
+      const standoffGeo = new THREE.CylinderGeometry(0.013, 0.013, standoffLen, 10);
+
+      const addFlangeMount = (fx: number, fy: number) => {
+        const flange = new THREE.Mesh(flangeGeo, activeRail);
+        flange.rotation.x = Math.PI * 0.5;
+        flange.position.set(fx, fy, wallBackZ);
+        grabGroup.add(flange);
+
+        const arm = new THREE.Mesh(standoffGeo, activeRail);
+        arm.rotation.x = Math.PI * 0.5;
+        arm.position.set(fx, fy, wallBackZ + standoffLen * 0.5);
+        grabGroup.add(arm);
+
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(barR, 12, 10), activeRail);
+        cap.position.set(fx, fy, railFrontZ);
+        grabGroup.add(cap);
+      };
+
+      if (element.kind === 'grab_bar_vertical') {
+        const spanH = Math.max(0.18, hM - 0.06);
+        const vBar = new THREE.Mesh(new THREE.CylinderGeometry(barR, barR, spanH, 14), activeRail);
+        vBar.position.set(0, hM * 0.5, railFrontZ);
+        vBar.castShadow = !isSoftwareGl;
+        grabGroup.add(vBar);
+        addFlangeMount(0, 0.04);
+        addFlangeMount(0, hM - 0.04);
+      } else if (element.kind === 'grab_bar_horizontal') {
+        const spanW = Math.max(0.2, wM - 0.06);
+        const hBar = new THREE.Mesh(new THREE.CylinderGeometry(barR, barR, spanW, 14), activeRail);
+        hBar.rotation.z = Math.PI * 0.5;
+        hBar.position.set(0, hM * 0.5, railFrontZ);
+        hBar.castShadow = !isSoftwareGl;
+        grabGroup.add(hBar);
+        addFlangeMount(-spanW * 0.5, hM * 0.5);
+        addFlangeMount(spanW * 0.5, hM * 0.5);
+      } else {
+        // grab_bar_l: left vertical riser + bottom horizontal arm + elbow joint
+        const cornerX = -wM * 0.5 + 0.045;
+        const rightX = wM * 0.5 - 0.045;
+        const lowY = Math.min(0.08, hM * 0.2);
+        const topY = Math.max(lowY + 0.16, hM - 0.045);
+
+        const vBar = new THREE.Mesh(
+          new THREE.CylinderGeometry(barR, barR, topY - lowY, 14),
+          activeRail
+        );
+        vBar.position.set(cornerX, (lowY + topY) * 0.5, railFrontZ);
+        vBar.castShadow = !isSoftwareGl;
+        grabGroup.add(vBar);
+
+        const hBar = new THREE.Mesh(
+          new THREE.CylinderGeometry(barR, barR, Math.max(0.15, rightX - cornerX), 14),
+          activeRail
+        );
+        hBar.rotation.z = Math.PI * 0.5;
+        hBar.position.set((cornerX + rightX) * 0.5, lowY, railFrontZ);
+        hBar.castShadow = !isSoftwareGl;
+        grabGroup.add(hBar);
+
+        addFlangeMount(cornerX, topY);
+        addFlangeMount(cornerX, lowY);
+        addFlangeMount(rightX, lowY);
+      }
+
+      roomGroup.add(grabGroup);
     } else if (element.kind === 'bed_curtain') {
       const curtainGroup = new THREE.Group();
       curtainGroup.name = element.name;

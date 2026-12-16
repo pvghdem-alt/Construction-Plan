@@ -142,9 +142,13 @@ export function formatElementQuoteName(el: FloorplanElement): string {
   if (el.kind === 'door') {
     const parsed = parseDoorSwing(el.swingDirection);
     const hasSlidingLabel = el.name.includes('拉門') || el.name.includes('推拉');
-    const title = parsed.mode === 'sliding' && !hasSlidingLabel
-      ? `${el.name} 推拉門`
-      : el.name;
+    const hasDoubleLabel = el.name.includes('雙開');
+    const title =
+      parsed.mode === 'sliding' && !hasSlidingLabel
+        ? `${el.name} 推拉門`
+        : parsed.mode === 'double' && !hasDoubleLabel
+          ? `${el.name} 雙開門`
+          : el.name;
     return `${title} (${w}×${h})`;
   }
   if (el.kind === 'window') {

@@ -104,11 +104,13 @@ import type {
 import {
   applyAutoCloseToProject,
   applyLayersToPlacements,
+  buildDoorSwing,
   computeWallSurfaceAreas,
   createAttachedInteriorWall,
   duplicateElementForPaste,
   flipDoorSwing,
   formatDimension,
+  parseDoorSwing,
   resolveElementPlacements,
   solveFloorplan,
 } from './utils/floorplanGeometry';
@@ -797,15 +799,18 @@ export default function App() {
   );
 
   const handleFlipDoor = useCallback(
-    (elementId: string, axis: 'hinge' | 'side' | 'type') => {
+    (elementId: string, axis: 'hinge' | 'side' | 'type' | 'swing' | 'sliding' | 'double') => {
       if (isReadOnly) return;
       setProject((prev) => ({
         ...prev,
-        elements: prev.elements.map((el) =>
-          el.id === elementId
-            ? { ...el, swingDirection: flipDoorSwing(el.swingDirection, axis) }
-            : el
-        ),
+        elements: prev.elements.map((el) => {
+          if (el.id !== elementId) return el;
+          if (axis === 'swing' || axis === 'sliding' || axis === 'double') {
+            const parsed = parseDoorSwing(el.swingDirection);
+            return { ...el, swingDirection: buildDoorSwing(axis, parsed.side, parsed.dir) };
+          }
+          return { ...el, swingDirection: flipDoorSwing(el.swingDirection, axis) };
+        }),
       }));
     },
     [isReadOnly, setProject]

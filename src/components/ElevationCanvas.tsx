@@ -438,14 +438,21 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                 kitchen_counter: { fill: '#ffedd5', stroke: '#9a3412' },
                 bed: { fill: '#ccfbf1', stroke: '#0f766e' },
                 bed_curtain: { fill: '#d1fae5', stroke: '#059669', opacity: 0.42 },
+                bedside_table: { fill: '#fef3c7', stroke: '#b45309' },
                 table: { fill: '#fef9c3', stroke: '#a16207' },
                 round_table: { fill: '#fef3c7', stroke: '#92400e' },
                 chair: { fill: '#e2e8f0', stroke: '#475569' },
                 sofa: { fill: '#ede9fe', stroke: '#6d28d9' },
                 toilet: { fill: '#f0f9ff', stroke: '#0284c7' },
+                accessible_toilet: { fill: '#f0f9ff', stroke: '#0369a1' },
                 urinal: { fill: '#f0f9ff', stroke: '#0369a1' },
                 shower: { fill: '#eef2ff', stroke: '#4f46e5' },
                 sink: { fill: '#ecfeff', stroke: '#0891b2' },
+                accessible_sink: { fill: '#ecfeff', stroke: '#0e7490' },
+                bathroom_mirror: { fill: '#e0f2fe', stroke: '#0284c7', opacity: 0.92 },
+                grab_bar_vertical: { fill: '#e2e8f0', stroke: '#334155' },
+                grab_bar_l: { fill: '#e2e8f0', stroke: '#334155' },
+                grab_bar_horizontal: { fill: '#e2e8f0', stroke: '#334155' },
                 panel_light: { fill: '#fef9c3', stroke: '#ca8a04' },
                 track_light: { fill: '#fef3c7', stroke: '#334155' },
                 recessed_light: { fill: '#fef08a', stroke: '#d97706' },
@@ -972,6 +979,111 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                       })}
                     </>
                   )}
+                  {f.kind === 'bedside_table' && (
+                    <>
+                      <line
+                        x1={f.sStartCm}
+                        y1={yTop + f.heightCm * 0.48}
+                        x2={f.sEndCm}
+                        y2={yTop + f.heightCm * 0.48}
+                        stroke={strokeHex}
+                        strokeOpacity="0.6"
+                        strokeWidth={1.1 * s}
+                      />
+                      <line
+                        x1={midX - Math.min(8, fw * 0.2)}
+                        y1={yTop + f.heightCm * 0.28}
+                        x2={midX + Math.min(8, fw * 0.2)}
+                        y2={yTop + f.heightCm * 0.28}
+                        stroke={strokeHex}
+                        strokeWidth={1.6 * s}
+                        strokeLinecap="round"
+                      />
+                    </>
+                  )}
+                  {f.kind === 'bathroom_mirror' && (
+                    <>
+                      <rect
+                        x={f.sStartCm + 3 * s}
+                        y={yTop + 3 * s}
+                        width={Math.max(4, fw - 6 * s)}
+                        height={Math.max(4, f.heightCm - 6 * s)}
+                        fill="#f0f9ff"
+                        stroke="#38bdf8"
+                        strokeWidth={1 * s}
+                      />
+                      <line
+                        x1={f.sStartCm + fw * 0.22}
+                        y1={yTop + f.heightCm * 0.35}
+                        x2={f.sStartCm + fw * 0.42}
+                        y2={yTop + f.heightCm * 0.14}
+                        stroke="#38bdf8"
+                        strokeWidth={1.3 * s}
+                      />
+                      <line
+                        x1={f.sStartCm + fw * 0.3}
+                        y1={yTop + f.heightCm * 0.42}
+                        x2={f.sStartCm + fw * 0.52}
+                        y2={yTop + f.heightCm * 0.18}
+                        stroke="#38bdf8"
+                        strokeWidth={1.1 * s}
+                      />
+                    </>
+                  )}
+                  {(f.kind === 'accessible_toilet' || f.kind === 'accessible_sink') && (
+                    <>
+                      <line
+                        x1={f.sStartCm + 3 * s}
+                        y1={yTop + f.heightCm * 0.15}
+                        x2={f.sStartCm + 3 * s}
+                        y2={yTop + f.heightCm}
+                        stroke="#475569"
+                        strokeWidth={2.2 * s}
+                      />
+                      <line
+                        x1={f.sEndCm - 3 * s}
+                        y1={yTop + f.heightCm * 0.15}
+                        x2={f.sEndCm - 3 * s}
+                        y2={yTop + f.heightCm}
+                        stroke="#475569"
+                        strokeWidth={2.2 * s}
+                      />
+                      {f.kind === 'accessible_sink' && (
+                        <rect
+                          x={f.sStartCm + 7 * s}
+                          y={yTop + 14 * s}
+                          width={Math.max(10, fw - 14 * s)}
+                          height={Math.max(10, f.heightCm - 14 * s)}
+                          fill="#f8fafc"
+                          fillOpacity="0.9"
+                          stroke="#94a3b8"
+                          strokeWidth={1 * s}
+                          strokeDasharray={`${3 * s} ${2 * s}`}
+                        />
+                      )}
+                    </>
+                  )}
+                  {f.kind === 'grab_bar_l' && (
+                    <path
+                      d={`M ${f.sStartCm + 4 * s} ${yTop + 4 * s} L ${f.sStartCm + 4 * s} ${yTop + f.heightCm - 4 * s} L ${f.sEndCm - 4 * s} ${yTop + f.heightCm - 4 * s}`}
+                      fill="none"
+                      stroke="#334155"
+                      strokeWidth={2.8 * s}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                  {(f.kind === 'grab_bar_vertical' || f.kind === 'grab_bar_horizontal') && (
+                    <line
+                      x1={f.kind === 'grab_bar_vertical' ? midX : f.sStartCm + 3 * s}
+                      y1={f.kind === 'grab_bar_vertical' ? yTop + 3 * s : yTop + f.heightCm * 0.5}
+                      x2={f.kind === 'grab_bar_vertical' ? midX : f.sEndCm - 3 * s}
+                      y2={f.kind === 'grab_bar_vertical' ? yTop + f.heightCm - 3 * s : yTop + f.heightCm * 0.5}
+                      stroke="#334155"
+                      strokeWidth={2.8 * s}
+                      strokeLinecap="round"
+                    />
+                  )}
                   {(() => {
                     const labelMod =
                       f.kind === 'kitchen_counter'
@@ -1144,6 +1256,49 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                             <polygon
                               points={`${ax2},${ay} ${ax2 - dirSign * 6 * s},${ay - 3.5 * s} ${ax2 - dirSign * 6 * s},${ay + 3.5 * s}`}
                               fill="#2563eb"
+                            />
+                          </>
+                        ) : parsedDoor.mode === 'double' ? (
+                          <>
+                            <line
+                              x1={midX}
+                              y1={yTop}
+                              x2={midX}
+                              y2={yTop + op.heightCm}
+                              stroke={opStroke}
+                              strokeWidth={1.8 * s}
+                            />
+                            <rect
+                              x={op.sStartCm + inset}
+                              y={yTop + inset}
+                              width={Math.max(2, (ow - inset * 2 - 4 * s) * 0.5)}
+                              height={Math.max(2, op.heightCm - inset)}
+                              fill={opInnerFill}
+                              fillOpacity="0.35"
+                              stroke={opSubStroke}
+                              strokeWidth={1.1 * s}
+                            />
+                            <rect
+                              x={midX + 2 * s}
+                              y={yTop + inset}
+                              width={Math.max(2, (ow - inset * 2 - 4 * s) * 0.5)}
+                              height={Math.max(2, op.heightCm - inset)}
+                              fill={opInnerFill}
+                              fillOpacity="0.35"
+                              stroke={opSubStroke}
+                              strokeWidth={1.1 * s}
+                            />
+                            <circle
+                              cx={midX - 6 * s}
+                              cy={yTop + op.heightCm * 0.52}
+                              r={2.3 * s}
+                              fill="#451a03"
+                            />
+                            <circle
+                              cx={midX + 6 * s}
+                              cy={yTop + op.heightCm * 0.52}
+                              r={2.3 * s}
+                              fill="#451a03"
                             />
                           </>
                         ) : (

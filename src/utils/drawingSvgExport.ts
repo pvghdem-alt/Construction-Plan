@@ -164,11 +164,18 @@ export function buildFloorplan2DSvgString(
       element.kind === 'table' ||
       element.kind === 'chair' ||
       element.kind === 'sofa' ||
+      element.kind === 'bedside_table' ||
       element.kind === 'bed' ||
       element.kind === 'toilet' ||
+      element.kind === 'accessible_toilet' ||
       element.kind === 'urinal' ||
       element.kind === 'shower' ||
       element.kind === 'sink' ||
+      element.kind === 'accessible_sink' ||
+      element.kind === 'bathroom_mirror' ||
+      element.kind === 'grab_bar_vertical' ||
+      element.kind === 'grab_bar_l' ||
+      element.kind === 'grab_bar_horizontal' ||
       element.kind === 'panel_light' ||
       element.kind === 'track_light' ||
       element.kind === 'recessed_light' ||
@@ -184,11 +191,18 @@ export function buildFloorplan2DSvgString(
         table: '#fef9c3',
         chair: '#f1f5f9',
         sofa: '#ede9fe',
+        bedside_table: '#fef3c7',
         bed: '#ffffff',
         toilet: '#f0f9ff',
+        accessible_toilet: '#f0f9ff',
         urinal: '#f0f9ff',
         shower: '#eef2ff',
         sink: '#ecfeff',
+        accessible_sink: '#ecfeff',
+        bathroom_mirror: '#e0f2fe',
+        grab_bar_vertical: '#e2e8f0',
+        grab_bar_l: '#e2e8f0',
+        grab_bar_horizontal: '#e2e8f0',
         panel_light: element.lightOn !== false ? '#fef9c3' : '#f1f5f9',
         track_light: element.lightOn !== false ? '#fef3c7' : '#e2e8f0',
         recessed_light: element.lightOn !== false ? '#fef08a' : '#f1f5f9',
@@ -202,11 +216,18 @@ export function buildFloorplan2DSvgString(
         table: '#a16207',
         chair: '#475569',
         sofa: '#6d28d9',
+        bedside_table: '#b45309',
         bed: '#0f766e',
         toilet: '#0284c7',
+        accessible_toilet: '#0369a1',
         urinal: '#0369a1',
         shower: '#4f46e5',
         sink: '#0891b2',
+        accessible_sink: '#0e7490',
+        bathroom_mirror: '#0284c7',
+        grab_bar_vertical: '#475569',
+        grab_bar_l: '#475569',
+        grab_bar_horizontal: '#475569',
         panel_light: element.lightOn !== false ? '#d97706' : '#64748b',
         track_light: element.lightOn !== false ? '#b45309' : '#475569',
         recessed_light: element.lightOn !== false ? '#ca8a04' : '#64748b',
@@ -263,6 +284,14 @@ export function buildFloorplan2DSvgString(
             backDepth * 0.5
           )}" fill="${darkenHexColor(fillHex, 0.86)}" stroke="${strokeHex}" stroke-width="${1.1 * s}" />`
         );
+      }
+      if (element.kind === 'accessible_toilet' || element.kind === 'accessible_sink') {
+        const railOffset = Math.max(8, halfW - 3);
+        for (const sx of [-1, 1]) {
+          parts.push(
+            `<line x1="${boxCenter.x + tangent.x * sx * railOffset - facingNormal.x * (halfD - 2)}" y1="${boxCenter.y + tangent.y * sx * railOffset - facingNormal.y * (halfD - 2)}" x2="${boxCenter.x + tangent.x * sx * railOffset + facingNormal.x * (halfD - 2)}" y2="${boxCenter.y + tangent.y * sx * railOffset + facingNormal.y * (halfD - 2)}" stroke="#475569" stroke-width="${3 * s}" stroke-linecap="round" />`
+          );
+        }
       }
       if (isCabinetElementKind(element.kind)) {
         const cabSpec = resolveCabinetSpecForElement(element);
@@ -410,6 +439,46 @@ export function buildFloorplan2DSvgString(
         );
         parts.push(
           `<text x="${center.x + swingNormal.x * (arrowOff + 13 * s)}" y="${center.y + swingNormal.y * (arrowOff + 13 * s)}" text-anchor="middle" dominant-baseline="central" fill="${doorTextFill}" font-size="${9.5 * s}" font-weight="600">${escXml(element.name)} (${doorSide === 'inward' ? '內橫拉' : '外橫拉'})</text>`
+        );
+      } else if (doorMode === 'double') {
+        const halfDoorW = pl.clampedWidthCm * 0.5;
+        const leftTip: Point2D = {
+          x: startPoint.x + swingNormal.x * halfDoorW,
+          y: startPoint.y + swingNormal.y * halfDoorW,
+        };
+        const rightTip: Point2D = {
+          x: endPoint.x + swingNormal.x * halfDoorW,
+          y: endPoint.y + swingNormal.y * halfDoorW,
+        };
+        const crossL =
+          (center.x - startPoint.x) * (leftTip.y - startPoint.y) -
+          (center.y - startPoint.y) * (leftTip.x - startPoint.x);
+        const sweepL = crossL >= 0 ? 1 : 0;
+        const crossR =
+          (center.x - endPoint.x) * (rightTip.y - endPoint.y) -
+          (center.y - endPoint.y) * (rightTip.x - endPoint.x);
+        const sweepR = crossR >= 0 ? 1 : 0;
+
+        parts.push(
+          `<path d="M ${center.x} ${center.y} A ${halfDoorW} ${halfDoorW} 0 0 ${sweepL} ${leftTip.x} ${leftTip.y} L ${startPoint.x} ${startPoint.y} Z" fill="rgba(37,99,235,0.06)" stroke="none" />`
+        );
+        parts.push(
+          `<path d="M ${center.x} ${center.y} A ${halfDoorW} ${halfDoorW} 0 0 ${sweepR} ${rightTip.x} ${rightTip.y} L ${endPoint.x} ${endPoint.y} Z" fill="rgba(37,99,235,0.06)" stroke="none" />`
+        );
+        parts.push(
+          `<line x1="${startPoint.x}" y1="${startPoint.y}" x2="${leftTip.x}" y2="${leftTip.y}" stroke="${doorLeafStroke}" stroke-width="${3.2 * s}" stroke-linecap="round" />`
+        );
+        parts.push(
+          `<line x1="${endPoint.x}" y1="${endPoint.y}" x2="${rightTip.x}" y2="${rightTip.y}" stroke="${doorLeafStroke}" stroke-width="${3.2 * s}" stroke-linecap="round" />`
+        );
+        parts.push(
+          `<path d="M ${center.x} ${center.y} A ${halfDoorW} ${halfDoorW} 0 0 ${sweepL} ${leftTip.x} ${leftTip.y}" fill="none" stroke="${doorAccentStroke}" stroke-width="${1.4 * s}" stroke-dasharray="${5 * s} ${4 * s}" />`
+        );
+        parts.push(
+          `<path d="M ${center.x} ${center.y} A ${halfDoorW} ${halfDoorW} 0 0 ${sweepR} ${rightTip.x} ${rightTip.y}" fill="none" stroke="${doorAccentStroke}" stroke-width="${1.4 * s}" stroke-dasharray="${5 * s} ${4 * s}" />`
+        );
+        parts.push(
+          `<text x="${center.x + swingNormal.x * Math.min(44 * s, halfDoorW * 0.65)}" y="${center.y + swingNormal.y * Math.min(44 * s, halfDoorW * 0.65)}" text-anchor="middle" dominant-baseline="central" fill="${doorTextFill}" font-size="${9.5 * s}" font-weight="600">${escXml(element.name)}</text>`
         );
       } else {
         const isHingeEnd = doorDir === 'right';
@@ -603,14 +672,21 @@ export function buildElevationSvgString(
         kitchen_counter: { fill: '#ffedd5', stroke: '#9a3412' },
         bed: { fill: '#ccfbf1', stroke: '#0f766e' },
         bed_curtain: { fill: '#d1fae5', stroke: '#059669', opacity: 0.42 },
+        bedside_table: { fill: '#fef3c7', stroke: '#b45309' },
         table: { fill: '#fef9c3', stroke: '#a16207' },
         round_table: { fill: '#fef3c7', stroke: '#92400e' },
         chair: { fill: '#e2e8f0', stroke: '#475569' },
         sofa: { fill: '#ede9fe', stroke: '#6d28d9' },
         toilet: { fill: '#f0f9ff', stroke: '#0284c7' },
+        accessible_toilet: { fill: '#f0f9ff', stroke: '#0369a1' },
         urinal: { fill: '#f0f9ff', stroke: '#0369a1' },
         shower: { fill: '#eef2ff', stroke: '#4f46e5' },
         sink: { fill: '#ecfeff', stroke: '#0891b2' },
+        accessible_sink: { fill: '#ecfeff', stroke: '#0e7490' },
+        bathroom_mirror: { fill: '#e0f2fe', stroke: '#0284c7' },
+        grab_bar_vertical: { fill: '#e2e8f0', stroke: '#334155' },
+        grab_bar_l: { fill: '#e2e8f0', stroke: '#334155' },
+        grab_bar_horizontal: { fill: '#e2e8f0', stroke: '#334155' },
         panel_light: { fill: '#fef9c3', stroke: '#ca8a04' },
         track_light: { fill: '#fef3c7', stroke: '#334155' },
         recessed_light: { fill: '#fef08a', stroke: '#d97706' },
@@ -837,6 +913,24 @@ export function buildElevationSvgString(
         );
         parts.push(
           `<polygon points="${ax2},${ay} ${ax2 - dirSign * 6 * s},${ay - 3.5 * s} ${ax2 - dirSign * 6 * s},${ay + 3.5 * s}" fill="#2563eb" />`
+        );
+      } else if (parsedDoor.mode === 'double') {
+        const panelGap = 2 * s;
+        const halfInnerW = Math.max(2, (ow - inset * 2 - panelGap * 2) * 0.5);
+        parts.push(
+          `<line x1="${midX}" y1="${yTop}" x2="${midX}" y2="${yTop + op.heightCm}" stroke="${opStroke}" stroke-width="${1.8 * s}" />`
+        );
+        parts.push(
+          `<rect x="${op.sStartCm + inset}" y="${yTop + inset}" width="${halfInnerW}" height="${Math.max(2, op.heightCm - inset)}" fill="${opInnerFill}" fill-opacity="0.35" stroke="${opSubStroke}" stroke-width="${1.1 * s}" />`
+        );
+        parts.push(
+          `<rect x="${midX + panelGap}" y="${yTop + inset}" width="${halfInnerW}" height="${Math.max(2, op.heightCm - inset)}" fill="${opInnerFill}" fill-opacity="0.35" stroke="${opSubStroke}" stroke-width="${1.1 * s}" />`
+        );
+        parts.push(
+          `<circle cx="${midX - 6 * s}" cy="${yTop + op.heightCm * 0.52}" r="${2.3 * s}" fill="#451a03" />`
+        );
+        parts.push(
+          `<circle cx="${midX + 6 * s}" cy="${yTop + op.heightCm * 0.52}" r="${2.3 * s}" fill="#451a03" />`
         );
       } else {
         const handleX =

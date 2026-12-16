@@ -28,12 +28,19 @@ const KIND_LABELS: Record<ElementKind, string> = {
   round_table: '圓桌',
   chair: '椅子',
   sofa: '沙發',
+  bedside_table: '床邊桌',
   bed: '病床',
   bed_curtain: '病床隔簾(L型)',
   toilet: '馬桶',
+  accessible_toilet: '無障礙馬桶',
   urinal: '小便斗',
   shower: '蓮蓬頭',
   sink: '洗手台',
+  accessible_sink: '無障礙洗手台(有扶手)',
+  bathroom_mirror: '衛浴鏡子',
+  grab_bar_vertical: '衛浴扶手(垂直)',
+  grab_bar_l: '衛浴扶手(L型)',
+  grab_bar_horizontal: '衛浴扶手(水平)',
   panel_light: '平板燈',
   track_light: '軌道燈',
   recessed_light: '崁燈',
@@ -372,7 +379,7 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
                       <span className="block text-xs font-medium text-slate-600">
                         門型與開門方向
                       </span>
-                      <div className="grid grid-cols-3 gap-1.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                         <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg">
                           <button
                             type="button"
@@ -400,6 +407,19 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
                           >
                             橫拉門
                           </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSwingDirection(buildDoorSwing('double', parsed.side, parsed.dir))
+                            }
+                            className={`flex-1 py-1 text-xs rounded-md transition-colors ${
+                              parsed.mode === 'double'
+                                ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            雙開門
+                          </button>
                         </div>
                         <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg">
                           <button
@@ -413,7 +433,11 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
                                 : 'text-slate-600'
                             }`}
                           >
-                            {parsed.mode === 'sliding' ? '內橫拉' : '內開'}
+                            {parsed.mode === 'sliding'
+                              ? '內橫拉'
+                              : parsed.mode === 'double'
+                                ? '內雙開'
+                                : '內開'}
                           </button>
                           <button
                             type="button"
@@ -426,37 +450,47 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
                                 : 'text-slate-600'
                             }`}
                           >
-                            {parsed.mode === 'sliding' ? '外橫拉' : '外開'}
+                            {parsed.mode === 'sliding'
+                              ? '外橫拉'
+                              : parsed.mode === 'double'
+                                ? '外雙開'
+                                : '外開'}
                           </button>
                         </div>
-                        <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSwingDirection(buildDoorSwing(parsed.mode, parsed.side, 'left'))
-                            }
-                            className={`flex-1 py-1 text-xs rounded-md transition-colors ${
-                              parsed.dir === 'left'
-                                ? 'bg-white text-slate-900 font-semibold shadow-xs'
-                                : 'text-slate-600'
-                            }`}
-                          >
-                            {parsed.mode === 'sliding' ? '往左拉' : '左開'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setSwingDirection(buildDoorSwing(parsed.mode, parsed.side, 'right'))
-                            }
-                            className={`flex-1 py-1 text-xs rounded-md transition-colors ${
-                              parsed.dir === 'right'
-                                ? 'bg-white text-slate-900 font-semibold shadow-xs'
-                                : 'text-slate-600'
-                            }`}
-                          >
-                            {parsed.mode === 'sliding' ? '往右拉' : '右開'}
-                          </button>
-                        </div>
+                        {parsed.mode === 'double' ? (
+                          <div className="flex items-center justify-center bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-500 py-1">
+                            雙扇對開
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded-lg">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSwingDirection(buildDoorSwing(parsed.mode, parsed.side, 'left'))
+                              }
+                              className={`flex-1 py-1 text-xs rounded-md transition-colors ${
+                                parsed.dir === 'left'
+                                  ? 'bg-white text-slate-900 font-semibold shadow-xs'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              {parsed.mode === 'sliding' ? '往左拉' : '左開'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSwingDirection(buildDoorSwing(parsed.mode, parsed.side, 'right'))
+                              }
+                              className={`flex-1 py-1 text-xs rounded-md transition-colors ${
+                                parsed.dir === 'right'
+                                  ? 'bg-white text-slate-900 font-semibold shadow-xs'
+                                  : 'text-slate-600'
+                              }`}
+                            >
+                              {parsed.mode === 'sliding' ? '往右拉' : '右開'}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );

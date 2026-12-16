@@ -100,9 +100,28 @@ export const ELEMENT_CATEGORIES: ReadonlyArray<{
   kinds: readonly ElementKind[];
 }> = [
   { id: 'opening', label: '門窗', kinds: ['door', 'window'] },
-  { id: 'furniture', label: '家具', kinds: ['table', 'round_table', 'chair', 'sofa', 'custom_component'] },
+  {
+    id: 'furniture',
+    label: '家具',
+    kinds: ['table', 'round_table', 'chair', 'sofa', 'bedside_table', 'custom_component'],
+  },
   { id: 'storage', label: '廚具櫃體', kinds: ['cabinet', 'wall_cabinet', 'kitchen_counter'] },
-  { id: 'bathroom', label: '衛浴設備', kinds: ['toilet', 'urinal', 'shower', 'sink'] },
+  {
+    id: 'bathroom',
+    label: '衛浴設備',
+    kinds: [
+      'toilet',
+      'accessible_toilet',
+      'urinal',
+      'shower',
+      'sink',
+      'accessible_sink',
+      'bathroom_mirror',
+      'grab_bar_vertical',
+      'grab_bar_l',
+      'grab_bar_horizontal',
+    ],
+  },
   { id: 'medical', label: '病房設施', kinds: ['bed', 'bed_curtain'] },
   {
     id: 'lighting',
@@ -205,6 +224,15 @@ export const ELEMENT_KIND_DEFAULTS: Record<
     heightCm: 82,
     elevationCm: 0,
   },
+  bedside_table: {
+    label: '床邊桌',
+    category: 'furniture',
+    defaultPlacement: 'free',
+    widthCm: 48,
+    depthCm: 45,
+    heightCm: 55,
+    elevationCm: 0,
+  },
   bed: {
     label: '病床',
     category: 'medical',
@@ -230,6 +258,15 @@ export const ELEMENT_KIND_DEFAULTS: Record<
     widthCm: 40,
     depthCm: 70,
     heightCm: 75,
+    elevationCm: 0,
+  },
+  accessible_toilet: {
+    label: '無障礙馬桶',
+    category: 'bathroom',
+    defaultPlacement: 'free',
+    widthCm: 75,
+    depthCm: 72,
+    heightCm: 80,
     elevationCm: 0,
   },
   urinal: {
@@ -258,6 +295,51 @@ export const ELEMENT_KIND_DEFAULTS: Record<
     depthCm: 48,
     heightCm: 85,
     elevationCm: 0,
+  },
+  accessible_sink: {
+    label: '無障礙洗手台(有扶手)',
+    category: 'bathroom',
+    defaultPlacement: 'free',
+    widthCm: 75,
+    depthCm: 55,
+    heightCm: 82,
+    elevationCm: 0,
+  },
+  bathroom_mirror: {
+    label: '衛浴鏡子',
+    category: 'bathroom',
+    defaultPlacement: 'free',
+    widthCm: 70,
+    depthCm: 6,
+    heightCm: 90,
+    elevationCm: 105,
+  },
+  grab_bar_vertical: {
+    label: '衛浴扶手(垂直)',
+    category: 'bathroom',
+    defaultPlacement: 'free',
+    widthCm: 12,
+    depthCm: 10,
+    heightCm: 80,
+    elevationCm: 75,
+  },
+  grab_bar_l: {
+    label: '衛浴扶手(L型)',
+    category: 'bathroom',
+    defaultPlacement: 'free',
+    widthCm: 70,
+    depthCm: 10,
+    heightCm: 75,
+    elevationCm: 70,
+  },
+  grab_bar_horizontal: {
+    label: '衛浴扶手(水平)',
+    category: 'bathroom',
+    defaultPlacement: 'free',
+    widthCm: 75,
+    depthCm: 10,
+    heightCm: 10,
+    elevationCm: 75,
   },
   panel_light: {
     label: '平板燈',
@@ -629,14 +711,23 @@ export const ALL_DOOR_SWINGS: readonly DoorSwing[] = [
   'sliding-inward-right',
   'sliding-outward-left',
   'sliding-outward-right',
+  'double-inward',
+  'double-outward',
 ] as const;
 
 export function parseDoorSwing(swing: DoorSwing | undefined): {
-  mode: 'swing' | 'sliding';
+  mode: 'swing' | 'sliding' | 'double';
   side: 'inward' | 'outward';
   dir: 'left' | 'right';
 } {
   const raw = swing || 'inward-right';
+  if (raw.startsWith('double-')) {
+    return {
+      mode: 'double',
+      side: raw === 'double-outward' ? 'outward' : 'inward',
+      dir: 'right',
+    };
+  }
   const isSliding = raw.startsWith('sliding-');
   const core = isSliding ? raw.slice('sliding-'.length) : raw;
   const side: 'inward' | 'outward' = core.startsWith('outward') ? 'outward' : 'inward';
@@ -649,15 +740,21 @@ export function parseDoorSwing(swing: DoorSwing | undefined): {
 }
 
 export function buildDoorSwing(
-  mode: 'swing' | 'sliding',
+  mode: 'swing' | 'sliding' | 'double',
   side: 'inward' | 'outward',
   dir: 'left' | 'right'
 ): DoorSwing {
+  if (mode === 'double') {
+    return (side === 'outward' ? 'double-outward' : 'double-inward') as DoorSwing;
+  }
   return (mode === 'sliding' ? `sliding-${side}-${dir}` : `${side}-${dir}`) as DoorSwing;
 }
 
 export function getDoorSwingLabel(swing: DoorSwing | undefined): string {
   const { mode, side, dir } = parseDoorSwing(swing);
+  if (mode === 'double') {
+    return side === 'outward' ? '外雙開' : '內雙開';
+  }
   if (mode === 'sliding') {
     const sideText = side === 'inward' ? '內橫拉' : '外橫拉';
     const dirText = dir === 'left' ? '往左' : '往右';
@@ -674,6 +771,9 @@ export function flipDoorSwing(
 ): DoorSwing {
   const parsed = parseDoorSwing(swing);
   if (axis === 'hinge') {
+    if (parsed.mode === 'double') {
+      return buildDoorSwing('double', parsed.side, parsed.dir);
+    }
     return buildDoorSwing(
       parsed.mode,
       parsed.side,
@@ -688,7 +788,7 @@ export function flipDoorSwing(
     );
   }
   return buildDoorSwing(
-    parsed.mode === 'sliding' ? 'swing' : 'sliding',
+    parsed.mode === 'sliding' ? 'swing' : parsed.mode === 'double' ? 'swing' : 'sliding',
     parsed.side,
     parsed.dir
   );

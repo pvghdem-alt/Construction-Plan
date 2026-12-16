@@ -90,7 +90,10 @@ interface Floorplan2DCanvasProps {
   onSlideWallElement?: (elementId: string, offsetCm: number) => void;
   onDetachWallElement?: (elementId: string, xCm: number, yCm: number, rotationDeg: number) => void;
   onRotateElement?: (elementId: string, rotationDeg: number) => void;
-  onFlipDoor?: (elementId: string, axis: 'hinge' | 'side' | 'type') => void;
+  onFlipDoor?: (
+    elementId: string,
+    axis: 'hinge' | 'side' | 'type' | 'swing' | 'sliding' | 'double'
+  ) => void;
   onBeginElementInteraction?: () => void;
   onEndElementInteraction?: () => void;
   onDoubleClickElement?: (elementId: string) => void;
@@ -363,6 +366,16 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               y: cy - 18 * s,
               w: r * 2,
               h: 36 * s,
+            });
+          } else if (parsedDoor.mode === 'double') {
+            const halfW = pl.clampedWidthCm * 0.5;
+            const arcCenterX = pl.center.x + swingNormal.x * (halfW * 0.5);
+            const arcCenterY = pl.center.y + swingNormal.y * (halfW * 0.5);
+            placedBoxes.push({
+              x: arcCenterX - halfW,
+              y: arcCenterY - halfW * 0.55,
+              w: halfW * 2,
+              h: halfW * 1.1,
             });
           } else {
             const arcCenterX = pl.center.x + swingNormal.x * (pl.clampedWidthCm * 0.5);
@@ -2319,6 +2332,89 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               );
             }
 
+            if (element.kind === 'bedside_table') {
+              const halfW = pl.clampedWidthCm * 0.5;
+              const halfD = element.depthCm * 0.5;
+              const fillCol = customColor || '#fef3c7';
+              const strokeCol = isSelected ? '#1d4ed8' : customStrokeColor || '#b45309';
+              const txtCol = customTextColor || '#78350f';
+
+              return (
+                <g
+                  key={element.id}
+                  data-interactive="true"
+                  data-element-id={element.id}
+                  className={!readOnly ? 'cursor-move' : 'cursor-pointer'}
+                  onPointerDown={startFreeDrag}
+                  onDoubleClick={handleElementDoubleClick}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectElement(element.id);
+                    onSelectEdge(null);
+                  }}
+                >
+                  <g
+                    transform={`matrix(${tangent.x} ${tangent.y} ${normalDir.x} ${normalDir.y} ${boxCenter.x} ${boxCenter.y})`}
+                  >
+                    <rect
+                      x={-halfW}
+                      y={-halfD}
+                      width={pl.clampedWidthCm}
+                      height={element.depthCm}
+                      rx={3 * s}
+                      fill={fillCol}
+                      stroke={strokeCol}
+                      strokeWidth={(isSelected ? 2.5 : 1.8) * s}
+                    />
+                    <rect
+                      x={-halfW + 4}
+                      y={-halfD + 4}
+                      width={Math.max(8, pl.clampedWidthCm - 8)}
+                      height={Math.max(8, element.depthCm - 8)}
+                      rx={1.5 * s}
+                      fill="none"
+                      stroke={customStrokeColor || '#d97706'}
+                      strokeOpacity="0.4"
+                      strokeWidth={1 * s}
+                    />
+                    {/* Front drawer pull indicator on +normalDir face */}
+                    <line
+                      x1={-halfW * 0.36}
+                      y1={halfD + 1.5}
+                      x2={halfW * 0.36}
+                      y2={halfD + 1.5}
+                      stroke={strokeCol}
+                      strokeWidth={2.2 * s}
+                      strokeLinecap="round"
+                    />
+                  </g>
+                  <text
+                    x={boxCenter.x}
+                    y={boxCenter.y - 3 * s}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill={txtCol}
+                    fontSize={9 * s}
+                    fontWeight="600"
+                    className="font-sans pointer-events-none"
+                  >
+                    {element.name}
+                  </text>
+                  <text
+                    x={boxCenter.x}
+                    y={boxCenter.y + 8 * s}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill={customTextColor || '#92400e'}
+                    fontSize={7.8 * s}
+                    className="font-mono tabular-nums pointer-events-none"
+                  >
+                    {Math.round(pl.clampedWidthCm)}×{Math.round(element.depthCm)}
+                  </text>
+                </g>
+              );
+            }
+
             if (element.kind === 'bed') {
               const halfW = pl.clampedWidthCm * 0.5;
               const halfD = element.depthCm * 0.5;
@@ -2874,6 +2970,374 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                     dominantBaseline="central"
                     fill="#0e7490"
                     fontSize={8.5 * s}
+                    fontWeight="600"
+                    className="font-sans pointer-events-none"
+                  >
+                    {element.name}
+                  </text>
+                </g>
+              );
+            }
+
+            if (element.kind === 'accessible_toilet') {
+              const halfW = pl.clampedWidthCm * 0.5;
+              const halfD = element.depthCm * 0.5;
+              const tankD = Math.min(element.depthCm * 0.32, 22);
+              const bowlD = Math.max(14, element.depthCm - tankD);
+              const tankW = Math.min(42, pl.clampedWidthCm * 0.62);
+              const bowlW = Math.min(38, pl.clampedWidthCm * 0.56);
+              const bowlCy = -halfD + tankD + bowlD * 0.48;
+              const strokeCol = isSelected ? '#1d4ed8' : customStrokeColor || '#0369a1';
+              const bodyFill = customColor || '#ffffff';
+              const railX = Math.max(bowlW * 0.5 + 7, halfW - 4.5);
+
+              return (
+                <g
+                  key={element.id}
+                  data-interactive="true"
+                  data-element-id={element.id}
+                  className={!readOnly ? 'cursor-move' : 'cursor-pointer'}
+                  onPointerDown={startFreeDrag}
+                  onDoubleClick={handleElementDoubleClick}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectElement(element.id);
+                    onSelectEdge(null);
+                  }}
+                >
+                  <g
+                    transform={`matrix(${tangent.x} ${tangent.y} ${normalDir.x} ${normalDir.y} ${boxCenter.x} ${boxCenter.y})`}
+                  >
+                    <rect
+                      x={-halfW}
+                      y={-halfD}
+                      width={pl.clampedWidthCm}
+                      height={element.depthCm}
+                      fill="rgba(240, 249, 255, 0.25)"
+                      stroke={isSelected ? '#2563eb' : '#cbd5e1'}
+                      strokeWidth={1 * s}
+                      strokeDasharray={`${3 * s} ${2.5 * s}`}
+                    />
+                    <rect
+                      x={-tankW * 0.5}
+                      y={-halfD}
+                      width={tankW}
+                      height={tankD}
+                      rx={3 * s}
+                      fill={bodyFill}
+                      stroke={strokeCol}
+                      strokeWidth={(isSelected ? 2.4 : 1.6) * s}
+                    />
+                    <circle
+                      cx={0}
+                      cy={-halfD + tankD * 0.5}
+                      r={Math.min(3.5, tankD * 0.22)}
+                      fill="#bae6fd"
+                      stroke={strokeCol}
+                      strokeWidth={1 * s}
+                    />
+                    <ellipse
+                      cx={0}
+                      cy={bowlCy}
+                      rx={bowlW * 0.5}
+                      ry={bowlD * 0.5}
+                      fill={bodyFill}
+                      stroke={strokeCol}
+                      strokeWidth={(isSelected ? 2.4 : 1.6) * s}
+                    />
+                    <ellipse
+                      cx={0}
+                      cy={bowlCy + 1.5}
+                      rx={bowlW * 0.31}
+                      ry={bowlD * 0.32}
+                      fill="#f0f9ff"
+                      stroke="#38bdf8"
+                      strokeWidth={1.1 * s}
+                    />
+                    {/* Bilateral stainless safety grab rails */}
+                    {[-1, 1].map((sx) => (
+                      <g key={sx}>
+                        <line
+                          x1={sx * railX}
+                          y1={-halfD + 3}
+                          x2={sx * railX}
+                          y2={halfD - 3}
+                          stroke={isSelected ? '#1d4ed8' : '#475569'}
+                          strokeWidth={3.6 * s}
+                          strokeLinecap="round"
+                        />
+                        <circle cx={sx * railX} cy={-halfD + 3} r={2.5 * s} fill="#94a3b8" />
+                        <circle cx={sx * railX} cy={halfD - 3} r={2.5 * s} fill="#94a3b8" />
+                      </g>
+                    ))}
+                  </g>
+                  <text
+                    x={boxCenter.x + normalDir.x * (halfD + 10 * s)}
+                    y={boxCenter.y + normalDir.y * (halfD + 10 * s)}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="#0369a1"
+                    fontSize={8.5 * s}
+                    fontWeight="600"
+                    className="font-sans pointer-events-none"
+                  >
+                    {element.name}
+                  </text>
+                </g>
+              );
+            }
+
+            if (element.kind === 'accessible_sink') {
+              const halfW = pl.clampedWidthCm * 0.5;
+              const halfD = element.depthCm * 0.5;
+              const strokeCol = isSelected ? '#1d4ed8' : customStrokeColor || '#0e7490';
+              const topFill = customColor || '#ecfeff';
+              const innerHalfW = Math.max(14, halfW - 6);
+              const railX = halfW - 2.5;
+
+              return (
+                <g
+                  key={element.id}
+                  data-interactive="true"
+                  data-element-id={element.id}
+                  className={!readOnly ? 'cursor-move' : 'cursor-pointer'}
+                  onPointerDown={startFreeDrag}
+                  onDoubleClick={handleElementDoubleClick}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectElement(element.id);
+                    onSelectEdge(null);
+                  }}
+                >
+                  <g
+                    transform={`matrix(${tangent.x} ${tangent.y} ${normalDir.x} ${normalDir.y} ${boxCenter.x} ${boxCenter.y})`}
+                  >
+                    <rect
+                      x={-halfW}
+                      y={-halfD}
+                      width={pl.clampedWidthCm}
+                      height={element.depthCm}
+                      fill="transparent"
+                    />
+                    <rect
+                      x={-innerHalfW}
+                      y={-halfD}
+                      width={innerHalfW * 2}
+                      height={element.depthCm * 0.88}
+                      rx={3 * s}
+                      fill={topFill}
+                      stroke={strokeCol}
+                      strokeWidth={(isSelected ? 2.4 : 1.7) * s}
+                    />
+                    <rect
+                      x={-innerHalfW * 0.76}
+                      y={-halfD + element.depthCm * 0.16}
+                      width={innerHalfW * 1.52}
+                      height={element.depthCm * 0.56}
+                      rx={5 * s}
+                      fill="#ffffff"
+                      stroke="#06b6d4"
+                      strokeWidth={1.2 * s}
+                    />
+                    <line
+                      x1={0}
+                      y1={-halfD + 3}
+                      x2={0}
+                      y2={-halfD + element.depthCm * 0.34}
+                      stroke="#334155"
+                      strokeWidth={2.4 * s}
+                      strokeLinecap="round"
+                    />
+                    {/* Bilateral U-wrap safety grab rails */}
+                    {[-1, 1].map((sx) => (
+                      <path
+                        key={sx}
+                        d={`M ${sx * railX} ${-halfD + 2} L ${sx * railX} ${halfD - 2} L ${sx * (railX - 8)} ${halfD - 2}`}
+                        fill="none"
+                        stroke={isSelected ? '#1d4ed8' : '#475569'}
+                        strokeWidth={3.4 * s}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    ))}
+                  </g>
+                  <text
+                    x={boxCenter.x + normalDir.x * (halfD + 10 * s)}
+                    y={boxCenter.y + normalDir.y * (halfD + 10 * s)}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="#0e7490"
+                    fontSize={8.5 * s}
+                    fontWeight="600"
+                    className="font-sans pointer-events-none"
+                  >
+                    {element.name}
+                  </text>
+                </g>
+              );
+            }
+
+            if (element.kind === 'bathroom_mirror') {
+              const halfW = pl.clampedWidthCm * 0.5;
+              const halfD = Math.max(3, element.depthCm * 0.5);
+              const strokeCol = isSelected ? '#1d4ed8' : customStrokeColor || '#0284c7';
+              const fillCol = customColor || '#e0f2fe';
+
+              return (
+                <g
+                  key={element.id}
+                  data-interactive="true"
+                  data-element-id={element.id}
+                  className={!readOnly ? 'cursor-move' : 'cursor-pointer'}
+                  onPointerDown={startFreeDrag}
+                  onDoubleClick={handleElementDoubleClick}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectElement(element.id);
+                    onSelectEdge(null);
+                  }}
+                >
+                  <g
+                    transform={`matrix(${tangent.x} ${tangent.y} ${normalDir.x} ${normalDir.y} ${boxCenter.x} ${boxCenter.y})`}
+                  >
+                    <rect
+                      x={-halfW}
+                      y={-Math.max(halfD, 7)}
+                      width={pl.clampedWidthCm}
+                      height={Math.max(element.depthCm, 14)}
+                      fill="transparent"
+                    />
+                    <rect
+                      x={-halfW}
+                      y={-halfD}
+                      width={pl.clampedWidthCm}
+                      height={halfD * 2}
+                      rx={1.5 * s}
+                      fill={fillCol}
+                      stroke={strokeCol}
+                      strokeWidth={(isSelected ? 2.4 : 1.6) * s}
+                    />
+                    <line
+                      x1={-halfW + 3}
+                      y1={halfD + 1.5}
+                      x2={halfW - 3}
+                      y2={halfD + 1.5}
+                      stroke="#38bdf8"
+                      strokeWidth={1.6 * s}
+                    />
+                  </g>
+                  <text
+                    x={boxCenter.x + normalDir.x * (halfD + 11 * s)}
+                    y={boxCenter.y + normalDir.y * (halfD + 11 * s)}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="#0369a1"
+                    fontSize={8.5 * s}
+                    fontWeight="600"
+                    className="font-sans pointer-events-none"
+                  >
+                    {element.name}
+                  </text>
+                </g>
+              );
+            }
+
+            if (
+              element.kind === 'grab_bar_vertical' ||
+              element.kind === 'grab_bar_l' ||
+              element.kind === 'grab_bar_horizontal'
+            ) {
+              const halfW = pl.clampedWidthCm * 0.5;
+              const halfD = element.depthCm * 0.5;
+              const strokeCol = isSelected ? '#1d4ed8' : customStrokeColor || '#334155';
+              const railFill = customColor || '#cbd5e1';
+
+              return (
+                <g
+                  key={element.id}
+                  data-interactive="true"
+                  data-element-id={element.id}
+                  className={!readOnly ? 'cursor-move' : 'cursor-pointer'}
+                  onPointerDown={startFreeDrag}
+                  onDoubleClick={handleElementDoubleClick}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectElement(element.id);
+                    onSelectEdge(null);
+                  }}
+                >
+                  <g
+                    transform={`matrix(${tangent.x} ${tangent.y} ${normalDir.x} ${normalDir.y} ${boxCenter.x} ${boxCenter.y})`}
+                  >
+                    <rect
+                      x={-Math.max(halfW, 10)}
+                      y={-Math.max(halfD, 9)}
+                      width={Math.max(pl.clampedWidthCm, 20)}
+                      height={Math.max(element.depthCm, 18)}
+                      fill="transparent"
+                    />
+                    {element.kind === 'grab_bar_vertical' ? (
+                      <>
+                        <line
+                          x1={0}
+                          y1={-halfD + 1}
+                          x2={0}
+                          y2={halfD - 1.5}
+                          stroke={strokeCol}
+                          strokeWidth={2.8 * s}
+                          strokeLinecap="round"
+                        />
+                        <circle
+                          cx={0}
+                          cy={halfD - 1.5}
+                          r={3.5 * s}
+                          fill={railFill}
+                          stroke={strokeCol}
+                          strokeWidth={1.6 * s}
+                        />
+                      </>
+                    ) : (
+                      <>
+                        {[-1, 1].map((sx) => (
+                          <line
+                            key={sx}
+                            x1={sx * (halfW - 3)}
+                            y1={-halfD + 1}
+                            x2={sx * (halfW - 3)}
+                            y2={halfD - 2}
+                            stroke={strokeCol}
+                            strokeWidth={2.2 * s}
+                          />
+                        ))}
+                        <line
+                          x1={-halfW + 2}
+                          y1={halfD - 2}
+                          x2={halfW - 2}
+                          y2={halfD - 2}
+                          stroke={strokeCol}
+                          strokeWidth={3.8 * s}
+                          strokeLinecap="round"
+                        />
+                        {element.kind === 'grab_bar_l' && (
+                          <circle
+                            cx={-halfW + 3.5}
+                            cy={halfD - 2}
+                            r={3.4 * s}
+                            fill={railFill}
+                            stroke={strokeCol}
+                            strokeWidth={1.5 * s}
+                          />
+                        )}
+                      </>
+                    )}
+                  </g>
+                  <text
+                    x={boxCenter.x + normalDir.x * (halfD + 11 * s)}
+                    y={boxCenter.y + normalDir.y * (halfD + 11 * s)}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill="#334155"
+                    fontSize={8 * s}
                     fontWeight="600"
                     className="font-sans pointer-events-none"
                   >
@@ -3524,6 +3988,116 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                     className="pointer-events-none"
                   >
                     {element.name} ({doorSide === 'inward' ? '內橫拉' : '外橫拉'})
+                  </text>
+                </g>
+              );
+            }
+
+            if (doorMode === 'double') {
+              const halfDoorW = pl.clampedWidthCm * 0.5;
+              const leftTip: Point2D = {
+                x: startPoint.x + swingNormal.x * halfDoorW,
+                y: startPoint.y + swingNormal.y * halfDoorW,
+              };
+              const rightTip: Point2D = {
+                x: endPoint.x + swingNormal.x * halfDoorW,
+                y: endPoint.y + swingNormal.y * halfDoorW,
+              };
+              const crossL =
+                (center.x - startPoint.x) * (leftTip.y - startPoint.y) -
+                (center.y - startPoint.y) * (leftTip.x - startPoint.x);
+              const sweepL = crossL >= 0 ? 1 : 0;
+              const crossR =
+                (center.x - endPoint.x) * (rightTip.y - endPoint.y) -
+                (center.y - endPoint.y) * (rightTip.x - endPoint.x);
+              const sweepR = crossR >= 0 ? 1 : 0;
+
+              return (
+                <g
+                  key={element.id}
+                  data-interactive="true"
+                  data-element-id={element.id}
+                  data-door-swing={element.swingDirection || 'double-inward'}
+                  className={!readOnly ? 'cursor-grab' : 'cursor-pointer'}
+                  onPointerDown={startFreeDrag}
+                  onDoubleClick={handleElementDoubleClick}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectElement(element.id);
+                    onSelectEdge(null);
+                  }}
+                >
+                  <line
+                    x1={startPoint.x}
+                    y1={startPoint.y}
+                    x2={endPoint.x}
+                    y2={endPoint.y}
+                    stroke="#f8fafc"
+                    strokeWidth={wallStroke + 2}
+                    strokeLinecap="butt"
+                  />
+                  <line
+                    x1={startPoint.x}
+                    y1={startPoint.y}
+                    x2={endPoint.x}
+                    y2={endPoint.y}
+                    stroke="#94a3b8"
+                    strokeWidth={1.2 * s}
+                    strokeDasharray={`${4 * s} ${3 * s}`}
+                  />
+                  <path
+                    d={`M ${startPoint.x} ${startPoint.y} L ${center.x} ${center.y} A ${halfDoorW} ${halfDoorW} 0 0 ${sweepL} ${leftTip.x} ${leftTip.y} Z`}
+                    fill="rgba(37, 99, 235, 0.05)"
+                    stroke="none"
+                  />
+                  <path
+                    d={`M ${endPoint.x} ${endPoint.y} L ${center.x} ${center.y} A ${halfDoorW} ${halfDoorW} 0 0 ${sweepR} ${rightTip.x} ${rightTip.y} Z`}
+                    fill="rgba(37, 99, 235, 0.05)"
+                    stroke="none"
+                  />
+                  <line
+                    x1={startPoint.x}
+                    y1={startPoint.y}
+                    x2={leftTip.x}
+                    y2={leftTip.y}
+                    stroke={doorLeafStroke}
+                    strokeWidth={3.5 * s}
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1={endPoint.x}
+                    y1={endPoint.y}
+                    x2={rightTip.x}
+                    y2={rightTip.y}
+                    stroke={doorLeafStroke}
+                    strokeWidth={3.5 * s}
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d={`M ${center.x} ${center.y} A ${halfDoorW} ${halfDoorW} 0 0 ${sweepL} ${leftTip.x} ${leftTip.y}`}
+                    fill="none"
+                    stroke={doorAccentStroke}
+                    strokeWidth={1.5 * s}
+                    strokeDasharray={`${5 * s} ${4 * s}`}
+                  />
+                  <path
+                    d={`M ${center.x} ${center.y} A ${halfDoorW} ${halfDoorW} 0 0 ${sweepR} ${rightTip.x} ${rightTip.y}`}
+                    fill="none"
+                    stroke={doorAccentStroke}
+                    strokeWidth={1.5 * s}
+                    strokeDasharray={`${5 * s} ${4 * s}`}
+                  />
+                  <text
+                    x={center.x + swingNormal.x * Math.min(48 * s, halfDoorW * 0.65)}
+                    y={center.y + swingNormal.y * Math.min(48 * s, halfDoorW * 0.65)}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill={doorTextFill}
+                    fontSize={10 * s}
+                    fontWeight="600"
+                    className="pointer-events-none"
+                  >
+                    {element.name}
                   </text>
                 </g>
               );
@@ -4336,32 +4910,51 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                         <span className="text-[11px] font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200 whitespace-nowrap">
                           {getDoorSwingLabel(el.swingDirection)}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => onFlipDoor(el.id, 'type')}
-                          className={`flex items-center gap-1 px-2 py-1 rounded text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                            parsedDoor.mode === 'sliding'
-                              ? 'bg-indigo-600 text-white hover:bg-indigo-700'
-                              : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
-                          }`}
-                        >
-                          <span>{parsedDoor.mode === 'sliding' ? '改為推開門' : '改為橫拉門'}</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onFlipDoor(el.id, 'hinge')}
-                          className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
-                        >
-                          <ArrowLeftRight className="w-3 h-3" />
-                          <span>{parsedDoor.mode === 'sliding' ? '左右拉向' : '左/右開'}</span>
-                        </button>
+                        <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded">
+                          {(
+                            [
+                              { mode: 'swing' as const, label: '推開門' },
+                              { mode: 'sliding' as const, label: '橫拉門' },
+                              { mode: 'double' as const, label: '雙開門' },
+                            ] as const
+                          ).map((item) => (
+                            <button
+                              key={item.mode}
+                              type="button"
+                              onClick={() => onFlipDoor(el.id, item.mode)}
+                              className={`px-2 py-0.5 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                parsedDoor.mode === item.mode
+                                  ? 'bg-indigo-600 text-white shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              {item.label}
+                            </button>
+                          ))}
+                        </div>
+                        {parsedDoor.mode !== 'double' && (
+                          <button
+                            type="button"
+                            onClick={() => onFlipDoor(el.id, 'hinge')}
+                            className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <ArrowLeftRight className="w-3 h-3" />
+                            <span>{parsedDoor.mode === 'sliding' ? '左右拉向' : '左/右開'}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onFlipDoor(el.id, 'side')}
                           className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0"
                         >
                           <RotateCw className="w-3 h-3" />
-                          <span>{parsedDoor.mode === 'sliding' ? '內/外橫拉' : '內/外開'}</span>
+                          <span>
+                            {parsedDoor.mode === 'sliding'
+                              ? '內/外橫拉'
+                              : parsedDoor.mode === 'double'
+                                ? '內/外雙開'
+                                : '內/外開'}
+                          </span>
                         </button>
                       </>
                     ) : !isWindow && onRotateElement ? (

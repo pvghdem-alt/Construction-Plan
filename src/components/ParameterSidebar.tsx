@@ -37,6 +37,9 @@ import {
   Wrench,
   PanelLeftClose,
   Accessibility,
+  MoveHorizontal,
+  MoveVertical,
+  CornerDownRight,
 } from 'lucide-react';
 import { isLightingElementKind } from '../utils/firstPersonNavigation';
 import {
@@ -403,7 +406,10 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
     setLayerFilter((curr) => (curr === layerId ? 'all' : curr));
   };
 
-  const addElement = (kind: ElementKind) => {
+  const addElement = (
+    kind: ElementKind,
+    override?: { name?: string; widthCm?: number; swingDirection?: DoorSwing }
+  ) => {
     const defaults = ELEMENT_KIND_DEFAULTS[kind];
     const centerX = Math.round(solved.bounds.centerX);
     const centerY = Math.round(solved.bounds.centerY);
@@ -425,23 +431,52 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
       const defaultElev = isCeilingLamp
         ? Math.max(0, prev.ceilingHeightCm - defaults.heightCm)
         : defaults.elevationCm;
+      const widthCm = override?.widthCm ?? defaults.widthCm;
+      const solvedWall =
+        solved.solvedEdges.find((e) => e.id === targetEdgeId) ??
+        solved.solvedInteriorWalls.find((w) => w.id === targetEdgeId);
+      const wallLen = solvedWall?.lengthCm ?? 240;
+      let defaultOffset =
+        kind === 'door' && override?.swingDirection?.startsWith('double')
+          ? Math.max(40, Math.round((wallLen - widthCm) / 2))
+          : 20;
+      if (defaults.defaultPlacement === 'wall') {
+        const sameWallEls = prev.elements.filter(
+          (e) => e.placement === 'wall' && e.edgeId === targetEdgeId
+        );
+        const overlapsExisting = (off: number) =>
+          sameWallEls.some(
+            (e) => off < e.offsetCm + e.widthCm + 12 && off + widthCm + 12 > e.offsetCm
+          );
+        if (overlapsExisting(defaultOffset)) {
+          const maxOff = Math.max(20, wallLen - widthCm - 20);
+          for (let cand = 40; cand <= maxOff; cand += 30) {
+            if (!overlapsExisting(cand)) {
+              defaultOffset = cand;
+              break;
+            }
+          }
+        }
+      }
       const newEl: FloorplanElement = {
         id: newId,
         kind,
-        name: defaults.label,
+        name: override?.name || defaults.label,
         placement: defaults.defaultPlacement,
         edgeId: targetEdgeId,
-        offsetCm: 20,
+        offsetCm: defaultOffset,
         xCm: centerX + staggerX,
         yCm: centerY + staggerY,
         rotationDeg: 0,
-        widthCm: defaults.widthCm,
+        widthCm,
         depthCm: kind === 'door' || kind === 'window' ? prev.wallThicknessCm : defaults.depthCm,
         heightCm: defaults.heightCm,
         elevationCm: defaultElev,
         side: 'inside',
         layerId: assignedLayerId,
-        ...(kind === 'door' ? { swingDirection: 'inward-right' as DoorSwing } : {}),
+        ...(kind === 'door'
+          ? { swingDirection: override?.swingDirection ?? ('inward-right' as DoorSwing) }
+          : {}),
         ...(isLightingElementKind(kind) ? { lightOn: true } : {}),
       };
       return { ...prev, elements: [...prev.elements, newEl] };
@@ -1493,6 +1528,12 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                     cls: 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100',
                   },
                   {
+                    kind: 'bedside_table',
+                    label: '+ 床邊桌',
+                    icon: <Box className="w-3.5 h-3.5" />,
+                    cls: 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100',
+                  },
+                  {
                     kind: 'cabinet',
                     label: '+ 櫃體',
                     icon: <Box className="w-3.5 h-3.5" />,
@@ -1517,6 +1558,12 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                     cls: 'bg-cyan-50 text-cyan-800 border-cyan-200 hover:bg-cyan-100',
                   },
                   {
+                    kind: 'accessible_toilet',
+                    label: '+ 無障礙馬桶',
+                    icon: <Accessibility className="w-3.5 h-3.5" />,
+                    cls: 'bg-cyan-50 text-cyan-900 border-cyan-300 hover:bg-cyan-100',
+                  },
+                  {
                     kind: 'urinal',
                     label: '+ 小便斗',
                     icon: <Droplets className="w-3.5 h-3.5" />,
@@ -1533,6 +1580,36 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                     label: '+ 洗手台',
                     icon: <Bath className="w-3.5 h-3.5" />,
                     cls: 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100',
+                  },
+                  {
+                    kind: 'accessible_sink',
+                    label: '+ 無障礙洗手台(有扶手)',
+                    icon: <Accessibility className="w-3.5 h-3.5" />,
+                    cls: 'bg-sky-50 text-sky-900 border-sky-300 hover:bg-sky-100',
+                  },
+                  {
+                    kind: 'bathroom_mirror',
+                    label: '+ 衛浴鏡子',
+                    icon: <Square className="w-3.5 h-3.5" />,
+                    cls: 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100',
+                  },
+                  {
+                    kind: 'grab_bar_vertical',
+                    label: '+ 衛浴扶手(垂直)',
+                    icon: <MoveVertical className="w-3.5 h-3.5" />,
+                    cls: 'bg-slate-100 text-slate-800 border-slate-300 hover:bg-slate-200',
+                  },
+                  {
+                    kind: 'grab_bar_l',
+                    label: '+ 衛浴扶手(L型)',
+                    icon: <CornerDownRight className="w-3.5 h-3.5" />,
+                    cls: 'bg-slate-100 text-slate-800 border-slate-300 hover:bg-slate-200',
+                  },
+                  {
+                    kind: 'grab_bar_horizontal',
+                    label: '+ 衛浴扶手(水平)',
+                    icon: <MoveHorizontal className="w-3.5 h-3.5" />,
+                    cls: 'bg-slate-100 text-slate-800 border-slate-300 hover:bg-slate-200',
                   },
                   {
                     kind: 'bed',
@@ -1592,6 +1669,23 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                       {btn.icon}
                       <span>{btn.label}</span>
                     </button>
+                    {btn.kind === 'door' && (
+                      <button
+                        type="button"
+                        data-testid="add-double-door-btn"
+                        onClick={() =>
+                          addElement('door', {
+                            name: '雙開門',
+                            widthCm: 160,
+                            swingDirection: 'double-inward',
+                          })
+                        }
+                        className="flex items-center gap-1 px-2 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100"
+                      >
+                        <Columns2 className="w-3.5 h-3.5" />
+                        <span>+ 雙開門</span>
+                      </button>
+                    )}
                     {btn.kind === 'kitchen_counter' && onAddCustomCabinet && (
                       <button
                         type="button"
@@ -2382,6 +2476,26 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                                   >
                                     橫拉門
                                   </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      updateElement(el.id, {
+                                        swingDirection: buildDoorSwing(
+                                          'double',
+                                          parsedDoor.side,
+                                          parsedDoor.dir
+                                        ),
+                                      });
+                                    }}
+                                    className={`px-2 py-0.5 text-[11px] rounded transition-colors ${
+                                      parsedDoor.mode === 'double'
+                                        ? 'bg-blue-600 text-white font-semibold shadow-xs'
+                                        : 'text-slate-600 hover:text-slate-900'
+                                    }`}
+                                  >
+                                    雙開門
+                                  </button>
                                 </div>
                               </div>
 
@@ -2405,6 +2519,10 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                                       <option value="inward-left">向內左開</option>
                                       <option value="outward-right">向外右開</option>
                                       <option value="outward-left">向外左開</option>
+                                    </optgroup>
+                                    <optgroup label="雙開門">
+                                      <option value="double-inward">內雙開</option>
+                                      <option value="double-outward">外雙開</option>
                                     </optgroup>
                                     <optgroup label="橫拉門">
                                       <option value="sliding-inward-right">內橫拉（往右拉）</option>
@@ -2453,7 +2571,11 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                                         : 'text-slate-600 hover:text-slate-900'
                                     }`}
                                   >
-                                    {parsedDoor.mode === 'sliding' ? '內橫拉' : '內開'}
+                                    {parsedDoor.mode === 'sliding'
+                                      ? '內橫拉'
+                                      : parsedDoor.mode === 'double'
+                                        ? '內雙開'
+                                        : '內開'}
                                   </button>
                                   <button
                                     type="button"
@@ -2473,51 +2595,61 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                                         : 'text-slate-600 hover:text-slate-900'
                                     }`}
                                   >
-                                    {parsedDoor.mode === 'sliding' ? '外橫拉' : '外開'}
+                                    {parsedDoor.mode === 'sliding'
+                                      ? '外橫拉'
+                                      : parsedDoor.mode === 'double'
+                                        ? '外雙開'
+                                        : '外開'}
                                   </button>
                                 </div>
-                                <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      updateElement(el.id, {
-                                        swingDirection: buildDoorSwing(
-                                          parsedDoor.mode,
-                                          parsedDoor.side,
-                                          'left'
-                                        ),
-                                      });
-                                    }}
-                                    className={`flex-1 py-0.5 text-[11px] rounded transition-colors ${
-                                      parsedDoor.dir === 'left'
-                                        ? 'bg-white text-slate-900 font-semibold shadow-xs'
-                                        : 'text-slate-600 hover:text-slate-900'
-                                    }`}
-                                  >
-                                    {parsedDoor.mode === 'sliding' ? '往左拉' : '左開'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      updateElement(el.id, {
-                                        swingDirection: buildDoorSwing(
-                                          parsedDoor.mode,
-                                          parsedDoor.side,
-                                          'right'
-                                        ),
-                                      });
-                                    }}
-                                    className={`flex-1 py-0.5 text-[11px] rounded transition-colors ${
-                                      parsedDoor.dir === 'right'
-                                        ? 'bg-white text-slate-900 font-semibold shadow-xs'
-                                        : 'text-slate-600 hover:text-slate-900'
-                                    }`}
-                                  >
-                                    {parsedDoor.mode === 'sliding' ? '往右拉' : '右開'}
-                                  </button>
-                                </div>
+                                {parsedDoor.mode === 'double' ? (
+                                  <div className="flex items-center justify-center bg-slate-50 border border-slate-200 rounded text-[11px] text-slate-500">
+                                    雙扇對開
+                                  </div>
+                                ) : (
+                                  <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        updateElement(el.id, {
+                                          swingDirection: buildDoorSwing(
+                                            parsedDoor.mode,
+                                            parsedDoor.side,
+                                            'left'
+                                          ),
+                                        });
+                                      }}
+                                      className={`flex-1 py-0.5 text-[11px] rounded transition-colors ${
+                                        parsedDoor.dir === 'left'
+                                          ? 'bg-white text-slate-900 font-semibold shadow-xs'
+                                          : 'text-slate-600 hover:text-slate-900'
+                                      }`}
+                                    >
+                                      {parsedDoor.mode === 'sliding' ? '往左拉' : '左開'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        updateElement(el.id, {
+                                          swingDirection: buildDoorSwing(
+                                            parsedDoor.mode,
+                                            parsedDoor.side,
+                                            'right'
+                                          ),
+                                        });
+                                      }}
+                                      className={`flex-1 py-0.5 text-[11px] rounded transition-colors ${
+                                        parsedDoor.dir === 'right'
+                                          ? 'bg-white text-slate-900 font-semibold shadow-xs'
+                                          : 'text-slate-600 hover:text-slate-900'
+                                      }`}
+                                    >
+                                      {parsedDoor.mode === 'sliding' ? '往右拉' : '右開'}
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             </div>
                           );

@@ -10,12 +10,19 @@ export type ElementKind =
   | 'round_table'
   | 'chair'
   | 'sofa'
+  | 'bedside_table'
   | 'bed'
   | 'bed_curtain'
   | 'toilet'
+  | 'accessible_toilet'
   | 'urinal'
   | 'shower'
   | 'sink'
+  | 'accessible_sink'
+  | 'bathroom_mirror'
+  | 'grab_bar_vertical'
+  | 'grab_bar_l'
+  | 'grab_bar_horizontal'
   | 'panel_light'
   | 'track_light'
   | 'recessed_light'
@@ -50,7 +57,9 @@ export type DoorSwing =
   | 'sliding-inward-left'
   | 'sliding-inward-right'
   | 'sliding-outward-left'
-  | 'sliding-outward-right';
+  | 'sliding-outward-right'
+  | 'double-inward'
+  | 'double-outward';
 
 export interface FloorplanLayer {
   id: string;

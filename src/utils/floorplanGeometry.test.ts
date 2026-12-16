@@ -35,7 +35,7 @@ import {
   snapPointToFloorplanWalls,
   solveFloorplan,
 } from './floorplanGeometry';
-import { buildRoomSceneGroup } from './threeSceneBuilder';
+import { applyDoorOpenProgress, buildRoomSceneGroup } from './threeSceneBuilder';
 import {
   buildQuotationCsv,
   buildQuotationPlainText,
@@ -43,6 +43,7 @@ import {
   computeQuotationTotals,
   computeQuoteSpaceMetrics,
   createBlankQuoteLineItem,
+  formatElementQuoteName,
   resolveQuoteItemQuantity,
 } from './quotationCalculator';
 import { buildElevationSvgString, buildFloorplan2DSvgString } from './drawingSvgExport';
@@ -358,21 +359,31 @@ test('computeSectionElevation projects windows, doors, and walls accurately in v
   assert.equal(secEast.viewDirection, 1);
 });
 
-test('8-variant DoorSwing helpers support swing and sliding doors across hinge, side, and type axes', () => {
-  assert.equal(ALL_DOOR_SWINGS.length, 8);
+test('10-variant DoorSwing helpers support swing, sliding, and double doors across hinge, side, and type axes', () => {
+  assert.equal(ALL_DOOR_SWINGS.length, 10);
   assert.deepEqual(parseDoorSwing('sliding-outward-left'), {
     mode: 'sliding',
     side: 'outward',
     dir: 'left',
   });
+  assert.deepEqual(parseDoorSwing('double-inward'), {
+    mode: 'double',
+    side: 'inward',
+    dir: 'right',
+  });
   assert.equal(buildDoorSwing('sliding', 'inward', 'right'), 'sliding-inward-right');
+  assert.equal(buildDoorSwing('double', 'outward', 'left'), 'double-outward');
   assert.equal(getDoorSwingLabel('inward-left'), '內開·左開');
   assert.equal(getDoorSwingLabel('sliding-outward-right'), '外橫拉·往右');
+  assert.equal(getDoorSwingLabel('double-inward'), '內雙開');
+  assert.equal(getDoorSwingLabel('double-outward'), '外雙開');
 
   assert.equal(flipDoorSwing('inward-right', 'type'), 'sliding-inward-right');
   assert.equal(flipDoorSwing('sliding-inward-right', 'side'), 'sliding-outward-right');
   assert.equal(flipDoorSwing('sliding-outward-right', 'hinge'), 'sliding-outward-left');
   assert.equal(flipDoorSwing('sliding-outward-left', 'type'), 'outward-left');
+  assert.equal(flipDoorSwing('double-inward', 'side'), 'double-outward');
+  assert.equal(flipDoorSwing('double-inward', 'hinge'), 'double-inward');
 });
 
 test('shareLink encodes, compresses, extracts, and sanitizes read-only floorplan URLs', async () => {
@@ -836,9 +847,9 @@ test('computeWallDragResult slides wall-anchored openings/fixtures and detaches 
   assert.deepEqual(unsnappedSlide, { mode: 'wall', offsetCm: 2 });
 });
 
-test('ELEMENT_CATEGORIES covers all 20 element kinds without duplicates', () => {
+test('ELEMENT_CATEGORIES covers all 27 element kinds without duplicates', () => {
   const allDefaultKinds = Object.keys(ELEMENT_KIND_DEFAULTS);
-  assert.equal(allDefaultKinds.length, 20);
+  assert.equal(allDefaultKinds.length, 27);
   const seen: string[] = [];
   for (const cat of ELEMENT_CATEGORIES) {
     assert.ok(cat.kinds.length > 0, `Empty category: ${cat.id}`);
@@ -1720,4 +1731,135 @@ test('createAttachedInteriorWall, snapping helpers, and dwarf partition walls pr
   assert.ok(sanitized);
   assert.equal(sanitized.interiorWalls?.[0].heightCm, 110);
 });
+
+test('Double doors and 7 new bedside/bathroom components render in 2D, 3D, elevation, SVG exports, share links, and quotations', () => {
+  const newKinds = [
+    'bedside_table',
+    'grab_bar_vertical',
+    'grab_bar_l',
+    'grab_bar_horizontal',
+    'accessible_toilet',
+    'accessible_sink',
+    'bathroom_mirror',
+  ] as const;
+
+  const extraElements = [
+    {
+      id: 'el-double-door',
+      kind: 'door' as const,
+      name: '雙開入口門',
+      placement: 'wall' as const,
+      edgeId: CARE_ROOM_PRESET.edges[0].id,
+      offsetCm: 40,
+      xCm: 0,
+      yCm: 0,
+      rotationDeg: 0,
+      widthCm: 160,
+      depthCm: CARE_ROOM_PRESET.wallThicknessCm,
+      heightCm: 210,
+      elevationCm: 0,
+      side: 'inside' as const,
+      swingDirection: 'double-inward' as const,
+    },
+    ...newKinds.map((kind, idx) => {
+      const def = ELEMENT_KIND_DEFAULTS[kind];
+      return {
+        id: `el-${kind}`,
+        kind,
+        name: def.label,
+        placement: def.defaultPlacement,
+        edgeId: CARE_ROOM_PRESET.edges[0].id,
+        offsetCm: 0,
+        xCm: 90 + idx * 45,
+        yCm: 160,
+        rotationDeg: 0,
+        widthCm: def.widthCm,
+        depthCm: def.depthCm,
+        heightCm: def.heightCm,
+        elevationCm: def.elevationCm,
+        side: 'inside' as const,
+      };
+    }),
+  ];
+
+  const proj = {
+    ...CARE_ROOM_PRESET,
+    elements: [...CARE_ROOM_PRESET.elements.filter((e) => e.kind !== 'door'), ...extraElements],
+  };
+
+  const solved = solveFloorplan(proj);
+  const placements = resolveElementPlacements(proj.elements, solved);
+  assert.equal(placements.length, proj.elements.length);
+
+  // Quotation label for double door and new items
+  assert.ok(formatElementQuoteName(extraElements[0]).includes('雙開'));
+  assert.equal(buildQuoteItemFromElement(extraElements[1]).target, 'element');
+
+  // 2D SVG export renders twin leaves/arcs and all 7 new labels
+  const svg2d = buildFloorplan2DSvgString(proj, solved, placements);
+  assert.ok(svg2d.includes('雙開入口門'));
+  for (const kind of newKinds) {
+    assert.ok(svg2d.includes(ELEMENT_KIND_DEFAULTS[kind].label), `2D SVG missing ${kind}`);
+  }
+
+  // Elevation projection & SVG export
+  const sec = {
+    id: 'sec-new',
+    label: 'F-F',
+    startXCm: 20,
+    startYCm: 220,
+    endXCm: 420,
+    endYCm: 220,
+    viewDirection: 1 as const,
+  };
+  const elev = computeSectionElevation(proj, solved, placements, sec);
+  const doubleOp = elev.openings.find((o) => o.elementId === 'el-double-door');
+  assert.ok(doubleOp);
+  assert.equal(doubleOp.swingDirection, 'double-inward');
+  const elevSvg = buildElevationSvgString(proj, solved, placements, sec, elev);
+  assert.ok(elevSvg.includes('雙開入口門'));
+
+  // 3D scene builder builds double-door handle with twin pivots + meshes for all 7 new elements
+  const roomGroup = new THREE.Group();
+  const handles = buildRoomSceneGroup(roomGroup, {
+    project: proj,
+    solved,
+    placements,
+    selectedEdgeId: null,
+    selectedElementId: null,
+    wallTransparent: false,
+    showCeiling: false,
+    showWireframe: false,
+    showDimensions: false,
+    isSoftwareGl: true,
+    floorTexture: null,
+  });
+
+  const doubleDoorHandle = handles.doors.find((d) => d.elementId === 'el-double-door');
+  assert.ok(doubleDoorHandle);
+  assert.equal(doubleDoorHandle.mode, 'double');
+  assert.ok(doubleDoorHandle.leftPivot && doubleDoorHandle.rightPivot);
+
+  applyDoorOpenProgress(doubleDoorHandle, 1);
+  assert.ok(Math.abs(doubleDoorHandle.leftPivot.rotation.y) > 1.2);
+  assert.ok(Math.abs(doubleDoorHandle.rightPivot.rotation.y) > 1.2);
+  assert.ok(doubleDoorHandle.leftPivot.rotation.y * doubleDoorHandle.rightPivot.rotation.y < 0);
+
+  for (const kind of newKinds) {
+    const found = roomGroup.children.find((c) => c.name === ELEMENT_KIND_DEFAULTS[kind].label);
+    assert.ok(found, `3D scene missing ${kind}`);
+  }
+
+  // Share link sanitization preserves double-inward and all 7 new kinds
+  const sanitized = sanitizeSharedProject(proj);
+  assert.ok(sanitized);
+  assert.equal(
+    sanitized.elements.find((e) => e.id === 'el-double-door')?.swingDirection,
+    'double-inward'
+  );
+  for (const kind of newKinds) {
+    assert.ok(sanitized.elements.some((e) => e.kind === kind), `shareLink dropped ${kind}`);
+  }
+});
+
 
