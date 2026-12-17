@@ -30,6 +30,7 @@ import {
   projectCustomComponentTopDown2D,
   sanitizeCustomComponentSpec,
 } from './customComponentDesigner';
+import { computeWindowSplitHeightsCm, getWindowStyleLabel, sanitizeWindowSpec } from './windowSpec';
 
 function escXml(str: string): string {
   return str
@@ -355,6 +356,31 @@ export function buildFloorplan2DSvgString(
       const winFrameStroke = customWin ? darkenHexColor(customWin, 0.72) : '#0284c7';
       const winGlassStroke = customWin ?? '#38bdf8';
       const winTextFill = customWin ? darkenHexColor(customWin, 0.56) : '#0369a1';
+      const winSpec = sanitizeWindowSpec(element.windowSpec, element.heightCm);
+      const winStyleLabel = getWindowStyleLabel(winSpec, {
+        short: true,
+        totalHeightCm: element.heightCm,
+      });
+      const sashShift = wallStroke * 0.12;
+      const lapHalf = Math.min(4 * s, pl.clampedWidthCm * 0.05);
+      const midPt: Point2D = {
+        x: (startPoint.x + endPoint.x) * 0.5,
+        y: (startPoint.y + endPoint.y) * 0.5,
+      };
+      const leftEnd: Point2D = {
+        x: midPt.x + pl.edge.tangent.x * lapHalf,
+        y: midPt.y + pl.edge.tangent.y * lapHalf,
+      };
+      const rightStart: Point2D = {
+        x: midPt.x - pl.edge.tangent.x * lapHalf,
+        y: midPt.y - pl.edge.tangent.y * lapHalf,
+      };
+      const awningProjDist = Math.min(26 * s, Math.max(11 * s, pl.clampedWidthCm * 0.15));
+      const awningTip: Point2D = {
+        x: center.x + pl.edge.outwardNormal.x * awningProjDist,
+        y: center.y + pl.edge.outwardNormal.y * awningProjDist,
+      };
+
       parts.push(
         `<line x1="${startPoint.x}" y1="${startPoint.y}" x2="${endPoint.x}" y2="${endPoint.y}" stroke="#ffffff" stroke-width="${wallStroke + 2}" />`
       );
@@ -364,11 +390,30 @@ export function buildFloorplan2DSvgString(
       parts.push(
         `<line x1="${startPoint.x - pl.edge.outwardNormal.x * offsetSide}" y1="${startPoint.y - pl.edge.outwardNormal.y * offsetSide}" x2="${endPoint.x - pl.edge.outwardNormal.x * offsetSide}" y2="${endPoint.y - pl.edge.outwardNormal.y * offsetSide}" stroke="${winFrameStroke}" stroke-width="${2 * s}" />`
       );
+      if (winSpec.style === 'sliding' || winSpec.style === 'split_fixed_top_sliding') {
+        parts.push(
+          `<line x1="${startPoint.x + pl.edge.outwardNormal.x * sashShift}" y1="${startPoint.y + pl.edge.outwardNormal.y * sashShift}" x2="${leftEnd.x + pl.edge.outwardNormal.x * sashShift}" y2="${leftEnd.y + pl.edge.outwardNormal.y * sashShift}" stroke="${winGlassStroke}" stroke-width="${2.6 * s}" />`
+        );
+        parts.push(
+          `<line x1="${rightStart.x - pl.edge.outwardNormal.x * sashShift}" y1="${rightStart.y - pl.edge.outwardNormal.y * sashShift}" x2="${endPoint.x - pl.edge.outwardNormal.x * sashShift}" y2="${endPoint.y - pl.edge.outwardNormal.y * sashShift}" stroke="${winFrameStroke}" stroke-width="${2.4 * s}" />`
+        );
+        if (winSpec.style === 'split_fixed_top_sliding') {
+          parts.push(
+            `<line x1="${startPoint.x}" y1="${startPoint.y}" x2="${endPoint.x}" y2="${endPoint.y}" stroke="${winFrameStroke}" stroke-width="${1.1 * s}" stroke-dasharray="${3 * s} ${2 * s}" />`
+          );
+        }
+      } else {
+        parts.push(
+          `<line x1="${startPoint.x}" y1="${startPoint.y}" x2="${endPoint.x}" y2="${endPoint.y}" stroke="${winGlassStroke}" stroke-width="${3.2 * s}" />`
+        );
+        if (winSpec.style === 'awning') {
+          parts.push(
+            `<polyline points="${startPoint.x},${startPoint.y} ${awningTip.x},${awningTip.y} ${endPoint.x},${endPoint.y}" fill="none" stroke="${winFrameStroke}" stroke-width="${1.4 * s}" stroke-dasharray="${4 * s} ${3 * s}" />`
+          );
+        }
+      }
       parts.push(
-        `<line x1="${startPoint.x}" y1="${startPoint.y}" x2="${endPoint.x}" y2="${endPoint.y}" stroke="${winGlassStroke}" stroke-width="${3.2 * s}" />`
-      );
-      parts.push(
-        `<text x="${center.x + pl.edge.inwardNormal.x * 18 * s}" y="${center.y + pl.edge.inwardNormal.y * 18 * s}" text-anchor="middle" dominant-baseline="central" fill="${winTextFill}" font-size="${9 * s}" font-weight="600">${escXml(element.name)} (${formatDimension(pl.clampedWidthCm, project.unit, false)})</text>`
+        `<text x="${center.x + pl.edge.inwardNormal.x * 18 * s}" y="${center.y + pl.edge.inwardNormal.y * 18 * s}" text-anchor="middle" dominant-baseline="central" fill="${winTextFill}" font-size="${9 * s}" font-weight="600">${escXml(element.name)} · ${escXml(winStyleLabel)} (${formatDimension(pl.clampedWidthCm, project.unit, false)})</text>`
       );
     } else if (element.kind === 'door' && pl.edge) {
       const { mode: doorMode, side: doorSide, dir: doorDir } = parseDoorSwing(
@@ -881,16 +926,36 @@ export function buildElevationSvgString(
         : '#78350f';
 
     if (op.kind === 'window') {
+      const winSpec = sanitizeWindowSpec(op.windowSpec, op.heightCm);
       parts.push(
         `<rect x="${op.sStartCm}" y="${yTop}" width="${ow}" height="${op.heightCm}" fill="${opOuterFill}" stroke="${opStroke}" stroke-width="${2.2 * s}" />`
       );
       const inset = Math.min(ow, op.heightCm) * 0.08;
+      const innerX = op.sStartCm + inset;
+      const innerY = yTop + inset;
+      const innerW = Math.max(2, ow - inset * 2);
+      const innerH = Math.max(2, op.heightCm - inset * 2);
       parts.push(
-        `<rect x="${op.sStartCm + inset}" y="${yTop + inset}" width="${Math.max(2, ow - inset * 2)}" height="${Math.max(2, op.heightCm - inset * 2)}" fill="${opInnerFill}" fill-opacity="0.6" stroke="${opSubStroke}" stroke-width="${1.1 * s}" />`
+        `<rect x="${innerX}" y="${innerY}" width="${innerW}" height="${innerH}" fill="${opInnerFill}" fill-opacity="0.6" stroke="${opSubStroke}" stroke-width="${1.1 * s}" />`
       );
-      parts.push(
-        `<line x1="${midX}" y1="${yTop + inset}" x2="${midX}" y2="${yTop + op.heightCm - inset}" stroke="${opSubStroke}" stroke-width="${1.2 * s}" />`
-      );
+      if (winSpec.style === 'sliding') {
+        parts.push(
+          `<line x1="${midX}" y1="${innerY}" x2="${midX}" y2="${innerY + innerH}" stroke="${opSubStroke}" stroke-width="${1.2 * s}" />`
+        );
+      } else if (winSpec.style === 'awning') {
+        parts.push(
+          `<polyline points="${innerX},${innerY} ${midX},${innerY + innerH} ${innerX + innerW},${innerY}" fill="none" stroke="${opSubStroke}" stroke-width="${1.2 * s}" stroke-dasharray="${4 * s} ${3 * s}" />`
+        );
+      } else if (winSpec.style === 'split_fixed_top_sliding') {
+        const { topFixedCm } = computeWindowSplitHeightsCm(op.heightCm, winSpec.fixedTopHeightCm);
+        const splitY = innerY + Math.min(innerH - 8, Math.max(6, topFixedCm - inset * 0.5));
+        parts.push(
+          `<line x1="${op.sStartCm}" y1="${splitY}" x2="${op.sEndCm}" y2="${splitY}" stroke="${opStroke}" stroke-width="${2 * s}" />`
+        );
+        parts.push(
+          `<line x1="${midX}" y1="${splitY}" x2="${midX}" y2="${innerY + innerH}" stroke="${opSubStroke}" stroke-width="${1.2 * s}" />`
+        );
+      }
     } else {
       const parsedDoor = parseDoorSwing(op.swingDirection);
       parts.push(

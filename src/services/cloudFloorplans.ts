@@ -34,6 +34,7 @@ import {
   sanitizeCabinetSpec,
 } from '../utils/cabinetDesigner';
 import { sanitizeCustomComponentSpec } from '../utils/customComponentDesigner';
+import { sanitizeWindowSpec } from '../utils/windowSpec';
 import {
   buildShareDocId,
   mergeShareEmailLists,
@@ -125,6 +126,9 @@ function sanitizeElement(el: FloorplanElement, idx: number): Record<string, unkn
   }
   if (el.swingDirection && ALL_DOOR_SWINGS.includes(el.swingDirection as DoorSwing)) {
     out.swingDirection = el.swingDirection;
+  }
+  if (el.kind === 'window' && el.windowSpec && typeof el.windowSpec === 'object') {
+    out.windowSpec = sanitizeWindowSpec(el.windowSpec, Math.max(4, finiteOr(el.heightCm, 130)));
   }
   if (typeof el.showClearance === 'boolean') {
     out.showClearance = el.showClearance;

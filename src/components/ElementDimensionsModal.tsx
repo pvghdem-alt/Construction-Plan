@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { X, Trash2, Check, Palette, Lightbulb } from 'lucide-react';
-import type { DoorSwing, ElementKind, FloorplanElement, UnitType } from '../types/floorplan';
+import type {
+  DoorSwing,
+  ElementKind,
+  FloorplanElement,
+  UnitType,
+  WindowStyle,
+} from '../types/floorplan';
 import {
   buildDoorSwing,
   ELEMENT_COLOR_PRESETS,
@@ -9,6 +15,14 @@ import {
   sanitizeHexColor,
 } from '../utils/floorplanGeometry';
 import { isLightingElementKind } from '../utils/firstPersonNavigation';
+import {
+  ALL_WINDOW_STYLES,
+  clampFixedTopHeightCm,
+  computeWindowSplitHeightsCm,
+  getFixedTopHeightBoundsCm,
+  sanitizeWindowSpec,
+  WINDOW_STYLE_META,
+} from '../utils/windowSpec';
 
 interface ElementDimensionsModalProps {
   element: FloorplanElement | null;
@@ -65,6 +79,8 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
   const [yCm, setYCm] = useState('0');
   const [rotationDeg, setRotationDeg] = useState('0');
   const [swingDirection, setSwingDirection] = useState<DoorSwing>('inward-right');
+  const [windowStyle, setWindowStyle] = useState<WindowStyle>('sliding');
+  const [fixedTopHeightCm, setFixedTopHeightCm] = useState('40');
   const [color, setColor] = useState('');
   const [lightOn, setLightOn] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -81,6 +97,14 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
     setYCm(String(Math.round(element.yCm ?? 0)));
     setRotationDeg(String(Math.round(element.rotationDeg ?? 0)));
     setSwingDirection(element.swingDirection || 'inward-right');
+    const resolvedWin = sanitizeWindowSpec(element.windowSpec, element.heightCm);
+    setWindowStyle(resolvedWin.style);
+    setFixedTopHeightCm(
+      String(
+        resolvedWin.fixedTopHeightCm ??
+          getFixedTopHeightBoundsCm(element.heightCm).defaultCm
+      )
+    );
     setColor(sanitizeHexColor(element.color) ?? '');
     setLightOn(element.lightOn !== false);
     setErrorMsg(null);
@@ -154,6 +178,19 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
       patch.offsetCm = Math.round(noff * 10) / 10;
       if (element.kind === 'door') {
         patch.swingDirection = swingDirection;
+      } else if (element.kind === 'window') {
+        const parsedTopH = Number(fixedTopHeightCm);
+        patch.windowSpec = sanitizeWindowSpec(
+          {
+            style: windowStyle,
+            ...(windowStyle === 'split_fixed_top_sliding'
+              ? {
+                  fixedTopHeightCm: Number.isFinite(parsedTopH) ? parsedTopH : undefined,
+                }
+              : {}),
+          },
+          h
+        );
       } else if (!isOpening) {
         const nrot = Number(rotationDeg);
         if (Number.isFinite(nrot)) patch.rotationDeg = ((nrot % 360) + 360) % 360;
@@ -199,7 +236,8 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4 overflow-y-auto">
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4">
           <div>
             <label
               htmlFor="modal-el-name"
@@ -495,6 +533,251 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
                     </div>
                   );
                 })()}
+              {element.kind === 'window' &&
+                (() => {
+                  const totalWinH = Math.max(
+                    30,
+                    Number.isFinite(Number(heightCm)) ? Number(heightCm) : element.heightCm
+                  );
+                  const bounds = getFixedTopHeightBoundsCm(totalWinH);
+                  const requestedTopH = Number(fixedTopHeightCm);
+                  const { topFixedCm, bottomSlidingCm } = computeWindowSplitHeightsCm(
+                    totalWinH,
+                    Number.isFinite(requestedTopH) ? requestedTopH : bounds.defaultCm
+                  );
+                  const topRatio = Math.max(0.15, Math.min(0.82, topFixedCm / totalWinH));
+                  const svgSplitY = 6 + 68 * topRatio;
+
+                  return (
+                    <div className="col-span-2 space-y-2.5 pt-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="block text-xs font-medium text-slate-700">
+                          窗戶開啟形式
+                        </span>
+                        <span className="text-[11px] font-medium text-sky-700 bg-sky-50 border border-sky-200 rounded px-1.5 py-0.5">
+                          {WINDOW_STYLE_META[windowStyle].interactable
+                            ? '3D 可點擊開關'
+                            : '3D 固定不開啟'}
+                        </span>
+                      </div>
+
+                      <div
+                        className="grid grid-cols-2 gap-1.5"
+                        role="radiogroup"
+                        aria-label="窗戶開啟形式"
+                      >
+                        {ALL_WINDOW_STYLES.map((styleKey) => {
+                          const meta = WINDOW_STYLE_META[styleKey];
+                          const active = windowStyle === styleKey;
+                          return (
+                            <button
+                              key={styleKey}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              data-window-style-option={styleKey}
+                              onClick={() => {
+                                setWindowStyle(styleKey);
+                                if (styleKey === 'split_fixed_top_sliding') {
+                                  const clamped = clampFixedTopHeightCm(
+                                    Number(fixedTopHeightCm),
+                                    totalWinH
+                                  );
+                                  setFixedTopHeightCm(String(clamped));
+                                }
+                              }}
+                              className={`text-left px-2.5 py-2 rounded-lg border transition-colors ${
+                                active
+                                  ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              <div className="text-xs font-semibold leading-tight">
+                                {meta.label}
+                              </div>
+                              <div
+                                className={`text-[10px] mt-0.5 leading-snug ${
+                                  active ? 'text-sky-100' : 'text-slate-500'
+                                }`}
+                              >
+                                {meta.description}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                        <svg
+                          width="92"
+                          height="80"
+                          viewBox="0 0 92 80"
+                          className="shrink-0 rounded border border-slate-200 bg-white"
+                          aria-hidden="true"
+                        >
+                          <rect
+                            x="6"
+                            y="6"
+                            width="80"
+                            height="68"
+                            fill="#e0f2fe"
+                            stroke="#0284c7"
+                            strokeWidth="2.5"
+                          />
+                          {windowStyle === 'fixed' && (
+                            <line
+                              x1="16"
+                              y1="62"
+                              x2="30"
+                              y2="48"
+                              stroke="#38bdf8"
+                              strokeWidth="1.5"
+                            />
+                          )}
+                          {windowStyle === 'sliding' && (
+                            <>
+                              <line
+                                x1="46"
+                                y1="7"
+                                x2="46"
+                                y2="73"
+                                stroke="#0369a1"
+                                strokeWidth="1.8"
+                              />
+                              <path
+                                d="M35 40 H20 M24 36 L19 40 L24 44"
+                                fill="none"
+                                stroke="#0284c7"
+                                strokeWidth="1.8"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                              <path
+                                d="M57 40 H72 M68 36 L73 40 L68 44"
+                                fill="none"
+                                stroke="#0284c7"
+                                strokeWidth="1.8"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </>
+                          )}
+                          {windowStyle === 'awning' && (
+                            <>
+                              <polyline
+                                points="8,8 46,72 84,8"
+                                fill="none"
+                                stroke="#0284c7"
+                                strokeWidth="1.6"
+                                strokeDasharray="4 3"
+                              />
+                              <line
+                                x1="38"
+                                y1="69"
+                                x2="54"
+                                y2="69"
+                                stroke="#0369a1"
+                                strokeWidth="2.4"
+                                strokeLinecap="round"
+                              />
+                            </>
+                          )}
+                          {windowStyle === 'split_fixed_top_sliding' && (
+                            <>
+                              <line
+                                x1="6"
+                                y1={svgSplitY}
+                                x2="86"
+                                y2={svgSplitY}
+                                stroke="#0369a1"
+                                strokeWidth="2.4"
+                              />
+                              <text
+                                x="46"
+                                y={Math.max(15, (6 + svgSplitY) * 0.5 + 3)}
+                                textAnchor="middle"
+                                fontSize="8"
+                                fontWeight="700"
+                                fill="#0369a1"
+                              >
+                                固定 {topFixedCm}
+                              </text>
+                              <line
+                                x1="46"
+                                y1={svgSplitY}
+                                x2="46"
+                                y2="73"
+                                stroke="#0369a1"
+                                strokeWidth="1.6"
+                              />
+                              <path
+                                d={`M34 ${(svgSplitY + 74) * 0.5} H20 M24 ${(svgSplitY + 74) * 0.5 - 3} L19 ${(svgSplitY + 74) * 0.5} L24 ${(svgSplitY + 74) * 0.5 + 3}`}
+                                fill="none"
+                                stroke="#0284c7"
+                                strokeWidth="1.5"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                              <path
+                                d={`M58 ${(svgSplitY + 74) * 0.5} H72 M68 ${(svgSplitY + 74) * 0.5 - 3} L73 ${(svgSplitY + 74) * 0.5} L68 ${(svgSplitY + 74) * 0.5 + 3}`}
+                                fill="none"
+                                stroke="#0284c7"
+                                strokeWidth="1.5"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </>
+                          )}
+                        </svg>
+
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          <div className="text-xs font-semibold text-slate-800">
+                            {WINDOW_STYLE_META[windowStyle].label}
+                          </div>
+                          {windowStyle === 'split_fixed_top_sliding' ? (
+                            <>
+                              <label
+                                htmlFor="modal-win-fixed-top-height"
+                                className="block text-[11px] font-medium text-slate-600"
+                              >
+                                上層固定窗高度 (cm · {bounds.minCm}–{bounds.maxCm})
+                              </label>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="range"
+                                  min={bounds.minCm}
+                                  max={bounds.maxCm}
+                                  step={1}
+                                  aria-label="上層固定窗高度滑桿"
+                                  value={topFixedCm}
+                                  onChange={(e) => setFixedTopHeightCm(e.target.value)}
+                                  className="flex-1 accent-sky-600"
+                                />
+                                <input
+                                  id="modal-win-fixed-top-height"
+                                  type="number"
+                                  min={bounds.minCm}
+                                  max={bounds.maxCm}
+                                  step={1}
+                                  value={fixedTopHeightCm}
+                                  onChange={(e) => setFixedTopHeightCm(e.target.value)}
+                                  className="w-18 px-2 py-1 text-xs font-mono tabular-nums border border-slate-300 rounded-md bg-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+                                />
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-600">
+                                上層固定 {topFixedCm} cm ＋ 下層推拉 {bottomSlidingCm} cm
+                              </div>
+                            </>
+                          ) : (
+                            <p className="text-[11px] text-slate-500 leading-relaxed">
+                              {WINDOW_STYLE_META[windowStyle].description}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
               {!isOpening && (
                 <div>
                   <label
@@ -587,13 +870,14 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
             </div>
           )}
 
-          {errorMsg && (
-            <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-              {errorMsg}
-            </p>
-          )}
+            {errorMsg && (
+              <p role="alert" className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                {errorMsg}
+              </p>
+            )}
+          </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+          <div className="shrink-0 px-4 sm:px-5 py-3 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => {

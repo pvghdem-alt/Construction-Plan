@@ -83,19 +83,11 @@
         },
         "elements": {
           "type": "array",
-          "description": "Doors, windows, cabinets, and furniture elements (max 120)"
+          "description": "Doors (with swingDirection), windows (with optional windowSpec), cabinets, and furniture elements (max 120)"
         },
         "sectionLines": {
           "type": "array",
           "description": "Optional architectural section lines for elevation views (max 20)"
-        },
-        "rulers": {
-          "type": "array",
-          "description": "Optional associative 2D ruler measurements anchored to objects and walls (max 40)"
-        },
-        "rulers": {
-          "type": "array",
-          "description": "Optional associative 2D ruler measurements anchored to objects and walls (max 40)"
         },
         "rulers": {
           "type": "array",

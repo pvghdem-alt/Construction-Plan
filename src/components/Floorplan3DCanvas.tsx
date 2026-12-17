@@ -25,6 +25,7 @@ import {
   applyCurtainOpenProgress,
   applyDoorOpenProgress,
   applyRoomCeilingVisibility,
+  applyWindowOpenProgress,
   buildRoomSceneGroup,
   CM_TO_M,
   createWoodFloorTexture,
@@ -37,6 +38,7 @@ import {
   type CabinetPartInteractionMeta,
 } from '../utils/cabinet3DBuilder';
 import { isCabinetElementKind } from '../utils/cabinetDesigner';
+import { isWindowInteractable } from '../utils/windowSpec';
 import {
   buildFirstPersonColliders,
   computeFirstPersonSpawn,
@@ -144,6 +146,7 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
 
     const sceneHandlesRef = useRef<RoomSceneHandles>({
       doors: [],
+      windows: [],
       curtains: [],
       cabinetParts: [],
       interactableMeshes: [],
@@ -354,6 +357,7 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
             if (
               sel &&
               (sel.element.kind === 'door' ||
+                (sel.element.kind === 'window' && isWindowInteractable(sel.element.windowSpec)) ||
                 sel.element.kind === 'bed_curtain' ||
                 isCabinetElementKind(sel.element.kind))
             ) {
@@ -377,6 +381,13 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
         if (!targetId) return false;
 
         const targetPlacement = placementsRef.current.find((p) => p.element.id === targetId);
+        if (
+          targetPlacement?.element.kind === 'window' &&
+          !isWindowInteractable(targetPlacement.element.windowSpec)
+        ) {
+          announceInteraction(`${targetPlacement.element.name}（單一固定窗，無法開啟）`);
+          return false;
+        }
         if (targetPlacement && isCabinetElementKind(targetPlacement.element.kind)) {
           return toggleWholeCabinetParts(targetId, targetPlacement.element.name);
         }
@@ -739,6 +750,12 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
         const spaceElId = hit.object.userData?.spaceInteractElementId as string | undefined;
         if (spaceElId) {
           toggleNearestInteractable(spaceElId);
+          return;
+        }
+
+        const fixedWinName = hit.object.userData?.spaceFixedWindowName as string | undefined;
+        if (fixedWinName) {
+          announceInteraction(`${fixedWinName}（單一固定窗，無法開啟）`);
         }
       };
       const onPointerCancel = (e: PointerEvent) => {
@@ -916,6 +933,14 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
             if (Math.abs(dh.currentProgress - target) > 0.004) {
               const nextP = THREE.MathUtils.damp(dh.currentProgress, target, interactLambda, dt);
               applyDoorOpenProgress(dh, Math.abs(nextP - target) <= 0.004 ? target : nextP);
+              renderDirty = true;
+            }
+          }
+          for (const wh of sceneHandlesRef.current.windows) {
+            const target = doorOpenMapRef.current[wh.elementId] ? 1 : 0;
+            if (Math.abs(wh.currentProgress - target) > 0.004) {
+              const nextP = THREE.MathUtils.damp(wh.currentProgress, target, interactLambda, dt);
+              applyWindowOpenProgress(wh, Math.abs(nextP - target) <= 0.004 ? target : nextP);
               renderDirty = true;
             }
           }
@@ -1104,10 +1129,19 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
       const roomGroup = roomGroupRef.current;
       if (!roomGroup) return;
 
-      const validIds = new Set(placements.map((p) => p.element.id));
+      const validOpenIds = new Set(
+        placements
+          .filter(
+            (p) =>
+              p.element.kind === 'door' ||
+              p.element.kind === 'bed_curtain' ||
+              (p.element.kind === 'window' && isWindowInteractable(p.element.windowSpec))
+          )
+          .map((p) => p.element.id)
+      );
       let pruned = false;
       for (const id of Object.keys(doorOpenMapRef.current)) {
-        if (!validIds.has(id)) {
+        if (!validOpenIds.has(id)) {
           delete doorOpenMapRef.current[id];
           pruned = true;
         }
@@ -1115,6 +1149,7 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
       if (pruned) {
         setOpenIdsList(Object.keys(doorOpenMapRef.current).filter((id) => doorOpenMapRef.current[id]));
       }
+      const validIds = new Set(placements.map((p) => p.element.id));
       let prunedCab = false;
       for (const key of Object.keys(cabinetPartOpenMapRef.current)) {
         const elId = key.split('::')[0];
@@ -1212,6 +1247,19 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
         ) ?? null
       : null;
 
+    const selectedOpeningPlacement = selectedElementId
+      ? placements.find(
+          (p) =>
+            p.element.id === selectedElementId &&
+            (p.element.kind === 'door' ||
+              p.element.kind === 'bed_curtain' ||
+              (p.element.kind === 'window' && isWindowInteractable(p.element.windowSpec)))
+        ) ?? null
+      : null;
+    const isSelectedOpeningOpen = selectedOpeningPlacement
+      ? openIdsList.includes(selectedOpeningPlacement.element.id)
+      : false;
+
     const isNearestOpen = nearestInteractable
       ? isCabinetElementKind(nearestInteractable.kind as never)
         ? openCabinetPartsList.some((k) => k.startsWith(`${nearestInteractable.id}::`))
@@ -1238,18 +1286,18 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
               <span className="font-semibold text-blue-700">第一人稱漫遊 (160 cm)</span>
               <span aria-hidden="true" className="hidden sm:inline">·</span>
               <span className="hidden sm:inline">
-                W/S 前後移動 · A/D 左右旋轉 · 點擊櫃門/抽屜或按空白鍵開關
+                W/S 前後移動 · A/D 左右旋轉 · 點擊門窗/櫃門/抽屜或按空白鍵開關
               </span>
-              <span className="sm:hidden">左下搖桿行走 · 拖曳轉向 · 點擊門櫃開關</span>
+              <span className="sm:hidden">左下搖桿行走 · 拖曳轉向 · 點擊門窗櫃開關</span>
             </>
           ) : (
             <>
               <span className="font-medium text-slate-800">3D 空間模型</span>
               <span aria-hidden="true" className="hidden sm:inline">·</span>
               <span className="hidden sm:inline">
-                左鍵旋轉 · 右鍵平移 · 滾輪縮放 · 點擊門扇/櫃門/抽屜直接開關
+                左鍵旋轉 · 右鍵平移 · 滾輪縮放 · 點擊門窗/櫃門/抽屜直接開關
               </span>
-              <span className="sm:hidden">單指旋轉 · 雙指縮放平移 · 點擊門櫃開關</span>
+              <span className="sm:hidden">單指旋轉 · 雙指縮放平移 · 點擊門窗櫃開關</span>
             </>
           )}
         </div>
@@ -1421,6 +1469,19 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
               <DoorOpen className="w-4 h-4 text-amber-300 shrink-0" />
               <span className="truncate">
                 開關「{selectedCabPlacement.element.name}」門扇與抽屜
+              </span>
+            </button>
+          )}
+          {activePreset !== 'firstPerson' && selectedOpeningPlacement && (
+            <button
+              type="button"
+              data-testid="toggle-selected-opening-btn"
+              onClick={() => toggleNearestInteractable(selectedOpeningPlacement.element.id)}
+              className="mb-2 flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white border border-slate-700 shadow-lg hover:bg-slate-800 transition-colors whitespace-nowrap max-w-full truncate"
+            >
+              <DoorOpen className="w-4 h-4 text-amber-300 shrink-0" />
+              <span className="truncate">
+                {isSelectedOpeningOpen ? '關閉' : '開啟'}「{selectedOpeningPlacement.element.name}」
               </span>
             </button>
           )}

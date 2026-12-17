@@ -5,6 +5,7 @@ import type {
   SolvedFloorplan,
 } from '../types/floorplan';
 import { isCabinetSpecInteractable } from './cabinetDesigner';
+import { isWindowInteractable } from './windowSpec';
 
 export interface WallColliderRect {
   id: string;
@@ -20,7 +21,7 @@ export interface WallColliderRect {
 
 export interface SpaceInteractableTarget {
   id: string;
-  kind: 'door' | 'bed_curtain' | 'cabinet' | 'wall_cabinet' | 'kitchen_counter';
+  kind: 'door' | 'window' | 'bed_curtain' | 'cabinet' | 'wall_cabinet' | 'kitchen_counter';
   name: string;
   distanceCm: number;
 }
@@ -407,19 +408,20 @@ export function findNearestSpaceInteractable(
 
   for (const pl of placements) {
     const el = pl.element;
-    if (
-      el.kind !== 'door' &&
-      el.kind !== 'bed_curtain' &&
-      el.kind !== 'cabinet' &&
-      el.kind !== 'wall_cabinet' &&
-      el.kind !== 'kitchen_counter'
-    ) {
+    const isInteractableWindow = el.kind === 'window' && isWindowInteractable(el.windowSpec);
+    let targetKind: SpaceInteractableTarget['kind'] | null = null;
+    if (el.kind === 'door' || el.kind === 'bed_curtain' || el.kind === 'cabinet' || el.kind === 'wall_cabinet' || el.kind === 'kitchen_counter') {
+      targetKind = el.kind;
+    } else if (isInteractableWindow) {
+      targetKind = 'window';
+    }
+    if (!targetKind) {
       continue;
     }
     const isCabinet =
-      el.kind === 'cabinet' ||
-      el.kind === 'wall_cabinet' ||
-      el.kind === 'kitchen_counter';
+      targetKind === 'cabinet' ||
+      targetKind === 'wall_cabinet' ||
+      targetKind === 'kitchen_counter';
 
     if (isCabinet && el.cabinetSpec) {
       if (!isCabinetSpecInteractable(el.cabinetSpec)) {
@@ -431,7 +433,7 @@ export function findNearestSpaceInteractable(
     let targetX = pl.boxCenter.x;
     let targetY = pl.boxCenter.y;
 
-    if (el.kind === 'door') {
+    if (el.kind === 'door' || isInteractableWindow) {
       const hit = pointToSegmentDistSq(
         xCm,
         yCm,
@@ -500,7 +502,7 @@ export function findNearestSpaceInteractable(
       bestScore = score;
       best = {
         id: el.id,
-        kind: el.kind,
+        kind: targetKind,
         name: el.name,
         distanceCm: Math.round(dist * 10) / 10,
       };

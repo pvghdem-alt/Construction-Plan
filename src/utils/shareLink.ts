@@ -21,6 +21,7 @@ import {
 } from './cabinetDesigner';
 import { sanitizeCustomComponentSpec } from './customComponentDesigner';
 import { parseRulersFromCloud } from './cloudFloorplanCodec';
+import { sanitizeWindowSpec } from './windowSpec';
 
 const ALLOWED_QUOTE_TARGETS = new Set<QuoteSurfaceTarget>([
   'ceiling',
@@ -205,6 +206,14 @@ export function sanitizeSharedProject(raw: unknown): FloorplanProject | null {
             elevationCm: Math.max(0, Math.min(1000, finiteOr(el.elevationCm, 0))),
             side: el.side === 'outside' ? 'outside' : 'inside',
             ...(swingDirection ? { swingDirection } : {}),
+            ...(kind === 'window' && el.windowSpec && typeof el.windowSpec === 'object'
+              ? {
+                  windowSpec: sanitizeWindowSpec(
+                    el.windowSpec,
+                    Math.max(5, Math.min(1000, finiteOr(el.heightCm, 130)))
+                  ),
+                }
+              : {}),
             ...(typeof el.showClearance === 'boolean'
               ? { showClearance: el.showClearance }
               : {}),
@@ -410,6 +419,7 @@ export function compactProjectForShare(project: FloorplanProject): Record<string
       ...(el.elevationCm !== 0 ? { elevationCm: el.elevationCm } : {}),
       ...(el.side === 'outside' ? { side: 'outside' } : {}),
       ...(el.swingDirection ? { swingDirection: el.swingDirection } : {}),
+      ...(el.kind === 'window' && el.windowSpec ? { windowSpec: el.windowSpec } : {}),
       ...(el.showClearance ? { showClearance: true } : {}),
       ...(el.showWallDistances ? { showWallDistances: true } : {}),
       ...(typeof el.wallDistanceOffsetU === 'number' && el.wallDistanceOffsetU !== 0

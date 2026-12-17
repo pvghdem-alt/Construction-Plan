@@ -36,6 +36,7 @@ import {
   projectCustomComponentElevation2D,
   sanitizeCustomComponentSpec,
 } from '../utils/customComponentDesigner';
+import { computeWindowSplitHeightsCm, sanitizeWindowSpec } from '../utils/windowSpec';
 
 interface ElevationCanvasProps {
   project: FloorplanProject;
@@ -1172,35 +1173,153 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
                 }}
               >
                 {op.kind === 'window' ? (
-                  <>
-                    <rect
-                      x={op.sStartCm}
-                      y={yTop}
-                      width={ow}
-                      height={op.heightCm}
-                      fill={opOuterFill}
-                      stroke={opStroke}
-                      strokeWidth={(isSel ? 2.8 : 2.1) * s}
-                    />
-                    <rect
-                      x={op.sStartCm + Math.min(ow, op.heightCm) * 0.08}
-                      y={yTop + Math.min(ow, op.heightCm) * 0.08}
-                      width={Math.max(2, ow - Math.min(ow, op.heightCm) * 0.16)}
-                      height={Math.max(2, op.heightCm - Math.min(ow, op.heightCm) * 0.16)}
-                      fill={opInnerFill}
-                      fillOpacity="0.6"
-                      stroke={opSubStroke}
-                      strokeWidth={1.1 * s}
-                    />
-                    <line
-                      x1={midX}
-                      y1={yTop + Math.min(ow, op.heightCm) * 0.08}
-                      x2={midX}
-                      y2={yTop + op.heightCm - Math.min(ow, op.heightCm) * 0.08}
-                      stroke={opSubStroke}
-                      strokeWidth={1.2 * s}
-                    />
-                  </>
+                  (() => {
+                    const winSpec = sanitizeWindowSpec(op.windowSpec, op.heightCm);
+                    const inset = Math.min(ow, op.heightCm) * 0.08;
+                    const innerX = op.sStartCm + inset;
+                    const innerY = yTop + inset;
+                    const innerW = Math.max(2, ow - inset * 2);
+                    const innerH = Math.max(2, op.heightCm - inset * 2);
+                    const arrowSpan = Math.min(innerW * 0.16, 16 * s);
+
+                    const renderSlidingArrows = (centerY: number) => {
+                      const leftMid = op.sStartCm + ow * 0.28;
+                      const rightMid = op.sStartCm + ow * 0.72;
+                      return (
+                        <>
+                          <line
+                            x1={midX}
+                            y1={centerY - 12 * s}
+                            x2={midX}
+                            y2={centerY + 12 * s}
+                            stroke="none"
+                          />
+                          <path
+                            d={`M ${leftMid + arrowSpan * 0.5} ${centerY} H ${leftMid - arrowSpan * 0.5} M ${leftMid - arrowSpan * 0.18} ${centerY - 3 * s} L ${leftMid - arrowSpan * 0.55} ${centerY} L ${leftMid - arrowSpan * 0.18} ${centerY + 3 * s}`}
+                            fill="none"
+                            stroke={opSubStroke}
+                            strokeWidth={1.3 * s}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d={`M ${rightMid - arrowSpan * 0.5} ${centerY} H ${rightMid + arrowSpan * 0.5} M ${rightMid + arrowSpan * 0.18} ${centerY - 3 * s} L ${rightMid + arrowSpan * 0.55} ${centerY} L ${rightMid + arrowSpan * 0.18} ${centerY + 3 * s}`}
+                            fill="none"
+                            stroke={opSubStroke}
+                            strokeWidth={1.3 * s}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </>
+                      );
+                    };
+
+                    if (winSpec.style === 'split_fixed_top_sliding') {
+                      const { topFixedCm } = computeWindowSplitHeightsCm(
+                        op.heightCm,
+                        winSpec.fixedTopHeightCm
+                      );
+                      const splitY = innerY + Math.min(innerH - 8, Math.max(6, topFixedCm - inset * 0.5));
+                      const lowerMidY = (splitY + innerY + innerH) * 0.5;
+                      return (
+                        <>
+                          <rect
+                            x={op.sStartCm}
+                            y={yTop}
+                            width={ow}
+                            height={op.heightCm}
+                            fill={opOuterFill}
+                            stroke={opStroke}
+                            strokeWidth={(isSel ? 2.8 : 2.1) * s}
+                          />
+                          <rect
+                            x={innerX}
+                            y={innerY}
+                            width={innerW}
+                            height={innerH}
+                            fill={opInnerFill}
+                            fillOpacity="0.6"
+                            stroke={opSubStroke}
+                            strokeWidth={1.1 * s}
+                          />
+                          <line
+                            x1={op.sStartCm}
+                            y1={splitY}
+                            x2={op.sEndCm}
+                            y2={splitY}
+                            stroke={opStroke}
+                            strokeWidth={2 * s}
+                          />
+                          <line
+                            x1={midX}
+                            y1={splitY}
+                            x2={midX}
+                            y2={innerY + innerH}
+                            stroke={opSubStroke}
+                            strokeWidth={1.2 * s}
+                          />
+                          {renderSlidingArrows(lowerMidY)}
+                        </>
+                      );
+                    }
+
+                    return (
+                      <>
+                        <rect
+                          x={op.sStartCm}
+                          y={yTop}
+                          width={ow}
+                          height={op.heightCm}
+                          fill={opOuterFill}
+                          stroke={opStroke}
+                          strokeWidth={(isSel ? 2.8 : 2.1) * s}
+                        />
+                        <rect
+                          x={innerX}
+                          y={innerY}
+                          width={innerW}
+                          height={innerH}
+                          fill={opInnerFill}
+                          fillOpacity="0.6"
+                          stroke={opSubStroke}
+                          strokeWidth={1.1 * s}
+                        />
+                        {winSpec.style === 'sliding' && (
+                          <>
+                            <line
+                              x1={midX}
+                              y1={innerY}
+                              x2={midX}
+                              y2={innerY + innerH}
+                              stroke={opSubStroke}
+                              strokeWidth={1.2 * s}
+                            />
+                            {renderSlidingArrows(midY)}
+                          </>
+                        )}
+                        {winSpec.style === 'awning' && (
+                          <>
+                            <polyline
+                              points={`${innerX},${innerY} ${midX},${innerY + innerH} ${innerX + innerW},${innerY}`}
+                              fill="none"
+                              stroke={opSubStroke}
+                              strokeWidth={1.2 * s}
+                              strokeDasharray={`${4 * s} ${3 * s}`}
+                            />
+                            <line
+                              x1={midX - 6 * s}
+                              y1={innerY + innerH - 3 * s}
+                              x2={midX + 6 * s}
+                              y2={innerY + innerH - 3 * s}
+                              stroke={opStroke}
+                              strokeWidth={1.8 * s}
+                              strokeLinecap="round"
+                            />
+                          </>
+                        )}
+                      </>
+                    );
+                  })()
                 ) : (
                   (() => {
                     const parsedDoor = parseDoorSwing(op.swingDirection);

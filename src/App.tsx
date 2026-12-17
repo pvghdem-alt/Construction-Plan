@@ -103,7 +103,9 @@ import type {
   QuoteLineItem,
   SectionLine,
   ViewMode,
+  WindowSpec,
 } from './types/floorplan';
+import { sanitizeWindowSpec } from './utils/windowSpec';
 import {
   applyAutoCloseToProject,
   applyLayersToPlacements,
@@ -827,6 +829,21 @@ export default function App() {
           }
           return { ...el, swingDirection: flipDoorSwing(el.swingDirection, axis) };
         }),
+      }));
+    },
+    [isReadOnly, setProject]
+  );
+
+  const handleUpdateWindowSpec = useCallback(
+    (elementId: string, spec: WindowSpec) => {
+      if (isReadOnly) return;
+      setProject((prev) => ({
+        ...prev,
+        elements: prev.elements.map((el) =>
+          el.id === elementId
+            ? { ...el, windowSpec: sanitizeWindowSpec(spec, el.heightCm) }
+            : el
+        ),
       }));
     },
     [isReadOnly, setProject]
@@ -2065,6 +2082,7 @@ export default function App() {
                 onDetachWallElement={isReadOnly ? undefined : handleDetachWallElement}
                 onRotateElement={isReadOnly ? undefined : handleRotateElement}
                 onFlipDoor={isReadOnly ? undefined : handleFlipDoor}
+                onUpdateWindowSpec={isReadOnly ? undefined : handleUpdateWindowSpec}
                 onBeginElementInteraction={isReadOnly ? undefined : handleBeginElementInteraction}
                 onEndElementInteraction={isReadOnly ? undefined : handleEndElementInteraction}
                 onDoubleClickElement={isReadOnly ? undefined : setEditingElementId}
@@ -2135,6 +2153,7 @@ export default function App() {
                     onDetachWallElement={isReadOnly ? undefined : handleDetachWallElement}
                     onRotateElement={isReadOnly ? undefined : handleRotateElement}
                     onFlipDoor={isReadOnly ? undefined : handleFlipDoor}
+                    onUpdateWindowSpec={isReadOnly ? undefined : handleUpdateWindowSpec}
                     onBeginElementInteraction={isReadOnly ? undefined : handleBeginElementInteraction}
                     onEndElementInteraction={isReadOnly ? undefined : handleEndElementInteraction}
                     onDoubleClickElement={isReadOnly ? undefined : setEditingElementId}

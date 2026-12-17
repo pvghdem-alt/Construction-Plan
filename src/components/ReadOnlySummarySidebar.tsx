@@ -2,6 +2,7 @@ import React from 'react';
 import { Lock, DoorOpen, Box, Scissors, Ruler, PanelLeftClose } from 'lucide-react';
 import type { FloorplanProject, SolvedFloorplan } from '../types/floorplan';
 import { formatDimension, getDoorSwingLabel } from '../utils/floorplanGeometry';
+import { getWindowStyleLabel } from '../utils/windowSpec';
 
 interface ReadOnlySummarySidebarProps {
   project: FloorplanProject;
@@ -156,6 +157,11 @@ export const ReadOnlySummarySidebar: React.FC<ReadOnlySummarySidebarProps> = ({
                   {el.kind === 'door' && (
                     <div className="text-[11px] text-blue-700 mt-1">
                       開門方式：{getDoorSwingLabel(el.swingDirection)}
+                    </div>
+                  )}
+                  {el.kind === 'window' && (
+                    <div className="text-[11px] text-sky-700 mt-1">
+                      窗戶形式：{getWindowStyleLabel(el.windowSpec, { totalHeightCm: el.heightCm })}
                     </div>
                   )}
                 </button>

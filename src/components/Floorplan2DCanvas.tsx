@@ -41,7 +41,15 @@ import type {
   SolvedElementPlacement,
   SolvedInteriorWall,
   SolvedWallSegment,
+  WindowSpec,
 } from '../types/floorplan';
+import {
+  ALL_WINDOW_STYLES,
+  getFixedTopHeightBoundsCm,
+  getWindowStyleLabel,
+  sanitizeWindowSpec,
+  WINDOW_STYLE_META,
+} from '../utils/windowSpec';
 import {
   computeElementWallClearances,
   computeMagneticSnapPosition,
@@ -110,6 +118,7 @@ interface Floorplan2DCanvasProps {
     elementId: string,
     axis: 'hinge' | 'side' | 'type' | 'swing' | 'sliding' | 'double'
   ) => void;
+  onUpdateWindowSpec?: (elementId: string, spec: WindowSpec) => void;
   onBeginElementInteraction?: () => void;
   onEndElementInteraction?: () => void;
   onDoubleClickElement?: (elementId: string) => void;
@@ -192,6 +201,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       onDetachWallElement,
       onRotateElement,
       onFlipDoor,
+      onUpdateWindowSpec,
       onBeginElementInteraction,
       onEndElementInteraction,
       onDoubleClickElement,
@@ -4014,11 +4024,36 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                   : '#0284c7';
               const winGlassStroke = customWinHex ?? '#38bdf8';
               const winTextFill = customWinHex ? darkenHexColor(customWinHex, 0.56) : '#0369a1';
+              const winSpec = sanitizeWindowSpec(element.windowSpec, element.heightCm);
+              const winStyleLabel = getWindowStyleLabel(winSpec, {
+                short: true,
+                totalHeightCm: element.heightCm,
+              });
+              const sashShift = wallStroke * 0.12;
+              const lapHalf = Math.min(4 * s, pl.clampedWidthCm * 0.05);
+              const midPt: Point2D = {
+                x: (startPoint.x + endPoint.x) * 0.5,
+                y: (startPoint.y + endPoint.y) * 0.5,
+              };
+              const leftEnd: Point2D = {
+                x: midPt.x + edge.tangent.x * lapHalf,
+                y: midPt.y + edge.tangent.y * lapHalf,
+              };
+              const rightStart: Point2D = {
+                x: midPt.x - edge.tangent.x * lapHalf,
+                y: midPt.y - edge.tangent.y * lapHalf,
+              };
+              const awningProjDist = Math.min(26 * s, Math.max(11 * s, pl.clampedWidthCm * 0.15));
+              const awningTip: Point2D = {
+                x: center.x + edge.outwardNormal.x * awningProjDist,
+                y: center.y + edge.outwardNormal.y * awningProjDist,
+              };
               return (
                 <g
                   key={element.id}
                   data-interactive="true"
                   data-element-id={element.id}
+                  data-window-style={winSpec.style}
                   className={!readOnly ? 'cursor-grab' : 'cursor-pointer'}
                   onPointerDown={startFreeDrag}
                   onDoubleClick={handleElementDoubleClick}
@@ -4055,26 +4090,69 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                     stroke={winFrameStroke}
                     strokeWidth={2 * s}
                   />
-                  {/* Center glass pane line */}
-                  <line
-                    x1={startPoint.x}
-                    y1={startPoint.y}
-                    x2={endPoint.x}
-                    y2={endPoint.y}
-                    stroke={winGlassStroke}
-                    strokeWidth={3.2 * s}
-                  />
+                  {/* Style-specific 2D window glazing & opening symbol */}
+                  {winSpec.style === 'sliding' || winSpec.style === 'split_fixed_top_sliding' ? (
+                    <>
+                      <line
+                        x1={startPoint.x + edge.outwardNormal.x * sashShift}
+                        y1={startPoint.y + edge.outwardNormal.y * sashShift}
+                        x2={leftEnd.x + edge.outwardNormal.x * sashShift}
+                        y2={leftEnd.y + edge.outwardNormal.y * sashShift}
+                        stroke={winGlassStroke}
+                        strokeWidth={2.6 * s}
+                      />
+                      <line
+                        x1={rightStart.x - edge.outwardNormal.x * sashShift}
+                        y1={rightStart.y - edge.outwardNormal.y * sashShift}
+                        x2={endPoint.x - edge.outwardNormal.x * sashShift}
+                        y2={endPoint.y - edge.outwardNormal.y * sashShift}
+                        stroke={winFrameStroke}
+                        strokeWidth={2.4 * s}
+                      />
+                      {winSpec.style === 'split_fixed_top_sliding' && (
+                        <line
+                          x1={startPoint.x}
+                          y1={startPoint.y}
+                          x2={endPoint.x}
+                          y2={endPoint.y}
+                          stroke={winFrameStroke}
+                          strokeWidth={1.1 * s}
+                          strokeDasharray={`${3 * s} ${2 * s}`}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <line
+                        x1={startPoint.x}
+                        y1={startPoint.y}
+                        x2={endPoint.x}
+                        y2={endPoint.y}
+                        stroke={winGlassStroke}
+                        strokeWidth={3.2 * s}
+                      />
+                      {winSpec.style === 'awning' && (
+                        <polyline
+                          points={`${startPoint.x},${startPoint.y} ${awningTip.x},${awningTip.y} ${endPoint.x},${endPoint.y}`}
+                          fill="none"
+                          stroke={winFrameStroke}
+                          strokeWidth={1.4 * s}
+                          strokeDasharray={`${4 * s} ${3 * s}`}
+                        />
+                      )}
+                    </>
+                  )}
                   <text
                     x={center.x + edge.inwardNormal.x * 18 * s}
                     y={center.y + edge.inwardNormal.y * 18 * s}
                     textAnchor="middle"
                     dominantBaseline="central"
                     fill={winTextFill}
-                    fontSize={9.5 * s}
+                    fontSize={9.2 * s}
                     fontWeight="600"
                     className="pointer-events-none"
                   >
-                    {element.name} ({formatDimension(pl.clampedWidthCm, project.unit, false)})
+                    {element.name} · {winStyleLabel} ({formatDimension(pl.clampedWidthCm, project.unit, false)})
                   </text>
                 </g>
               );
@@ -5389,9 +5467,21 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                           </span>
                         </>
                       )}
+                      {isWindow && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-sky-700 font-medium">
+                            {getWindowStyleLabel(el.windowSpec, { totalHeightCm: el.heightCm })}
+                          </span>
+                        </>
+                      )}
                     </div>
                   );
                 }
+
+                const resolvedWinHud = isWindow
+                  ? sanitizeWindowSpec(el.windowSpec, el.heightCm)
+                  : null;
 
                 return (
                   <div className="flex flex-wrap items-center gap-1.5 bg-white/95 border border-slate-200 rounded-lg px-2.5 py-1.5 shadow-sm">
@@ -5449,6 +5539,41 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                                 : '內/外開'}
                           </span>
                         </button>
+                      </>
+                    ) : isWindow && resolvedWinHud && onUpdateWindowSpec ? (
+                      <>
+                        <div className="flex items-center gap-0.5 bg-slate-100 p-0.5 rounded flex-wrap">
+                          {ALL_WINDOW_STYLES.map((styleKey) => (
+                            <button
+                              key={styleKey}
+                              type="button"
+                              onClick={() =>
+                                onUpdateWindowSpec(el.id, {
+                                  style: styleKey,
+                                  ...(styleKey === 'split_fixed_top_sliding'
+                                    ? {
+                                        fixedTopHeightCm:
+                                          el.windowSpec?.fixedTopHeightCm ??
+                                          getFixedTopHeightBoundsCm(el.heightCm).defaultCm,
+                                      }
+                                    : {}),
+                                })
+                              }
+                              className={`px-2 py-0.5 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                resolvedWinHud.style === styleKey
+                                  ? 'bg-sky-600 text-white shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              {WINDOW_STYLE_META[styleKey].shortLabel}
+                            </button>
+                          ))}
+                        </div>
+                        {resolvedWinHud.style === 'split_fixed_top_sliding' && (
+                          <span className="text-[11px] font-mono text-sky-700 bg-sky-50 px-2 py-0.5 rounded border border-sky-200 whitespace-nowrap">
+                            上固定 {resolvedWinHud.fixedTopHeightCm}cm
+                          </span>
+                        )}
                       </>
                     ) : !isWindow && onRotateElement ? (
                       <>

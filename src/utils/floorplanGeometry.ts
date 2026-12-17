@@ -28,6 +28,7 @@ import type {
   WallSurfaceBreakdownItem,
   WallSurfaceSummary,
 } from '../types/floorplan';
+import { sanitizeWindowSpec } from './windowSpec';
 
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
@@ -2315,6 +2316,11 @@ export function computeSectionElevation(
           ? {
               swingDirection: el.swingDirection || 'inward-right',
               slideSignInView,
+            }
+          : {}),
+        ...(el.kind === 'window'
+          ? {
+              windowSpec: sanitizeWindowSpec(el.windowSpec, el.heightCm),
             }
           : {}),
         sStartCm: opMin,

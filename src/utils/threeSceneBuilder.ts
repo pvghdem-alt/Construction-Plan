@@ -36,6 +36,7 @@ import {
 import { resolveCabinetSpecForElement } from './cabinetDesigner';
 import { buildCustomComponent3DGroup } from './customComponent3DBuilder';
 import { sanitizeCustomComponentSpec } from './customComponentDesigner';
+import { computeWindowSplitHeightsCm, sanitizeWindowSpec } from './windowSpec';
 
 export { applyCabinetPartProgress, type CabinetInteractivePartHandle };
 
@@ -224,6 +225,18 @@ export interface DoorSceneHandle {
   currentProgress: number;
 }
 
+export interface WindowSceneHandle {
+  elementId: string;
+  mode: 'sliding' | 'awning' | 'split_fixed_top_sliding';
+  slidingGroup?: THREE.Group;
+  closedSlideX?: number;
+  openSlideX?: number;
+  pivotGroup?: THREE.Group;
+  closedAngleXRad?: number;
+  openAngleXRad?: number;
+  currentProgress: number;
+}
+
 export interface CurtainSceneHandle {
   elementId: string;
   leftGroup: THREE.Group;
@@ -233,6 +246,7 @@ export interface CurtainSceneHandle {
 
 export interface RoomSceneHandles {
   doors: DoorSceneHandle[];
+  windows: WindowSceneHandle[];
   curtains: CurtainSceneHandle[];
   cabinetParts: CabinetInteractivePartHandle[];
   interactableMeshes: THREE.Object3D[];
@@ -303,6 +317,27 @@ export function applyDoorOpenProgress(handle: DoorSceneHandle, progress: number)
   }
 }
 
+export function applyWindowOpenProgress(handle: WindowSceneHandle, progress: number): void {
+  const p = Math.max(0, Math.min(1, progress));
+  handle.currentProgress = p;
+  if (
+    (handle.mode === 'sliding' || handle.mode === 'split_fixed_top_sliding') &&
+    handle.slidingGroup
+  ) {
+    handle.slidingGroup.position.x = THREE.MathUtils.lerp(
+      handle.closedSlideX ?? 0,
+      handle.openSlideX ?? 0,
+      p
+    );
+  } else if (handle.mode === 'awning' && handle.pivotGroup) {
+    handle.pivotGroup.rotation.x = THREE.MathUtils.lerp(
+      handle.closedAngleXRad ?? 0,
+      handle.openAngleXRad ?? 0,
+      p
+    );
+  }
+}
+
 export function applyCurtainOpenProgress(handle: CurtainSceneHandle, progress: number): void {
   const p = Math.max(0, Math.min(1, progress));
   handle.currentProgress = p;
@@ -355,6 +390,7 @@ export function buildRoomSceneGroup(
 
   const handles: RoomSceneHandles = {
     doors: [],
+    windows: [],
     curtains: [],
     cabinetParts: [],
     interactableMeshes: [],
@@ -1020,14 +1056,20 @@ export function buildRoomSceneGroup(
       winGroup.rotation.y = wallYaw;
 
       const frameT = 0.045;
+      const sillH = 0.03;
       const frameD = wallThickM + 0.015;
       const activeAlum = useSelectTint ? selectedAccentMat : customMat ?? windowAlumMat;
+      const winSpec = sanitizeWindowSpec(element.windowSpec, element.heightCm);
+      const outwardLocalZ =
+        se.outwardNormal.x * -se.tangent.y + se.outwardNormal.y * se.tangent.x >= 0 ? 1 : -1;
+      const initWinProgress = openElementIds[element.id] ? 1 : 0;
+      const innerW = Math.max(0.16, wM - frameT * 2);
 
       const sill = new THREE.Mesh(
-        new THREE.BoxGeometry(wM + 0.06, 0.03, frameD + 0.06),
+        new THREE.BoxGeometry(wM + 0.06, sillH, frameD + 0.06),
         cabBodyMat
       );
-      sill.position.set(0, 0.015, 0);
+      sill.position.set(0, sillH * 0.5, 0);
       winGroup.add(sill);
 
       const topBar = new THREE.Mesh(new THREE.BoxGeometry(wM, frameT, frameD), activeAlum);
@@ -1042,20 +1084,192 @@ export function buildRoomSceneGroup(
       rightBar.position.set(wM * 0.5 - frameT * 0.5, hM * 0.5, 0);
       winGroup.add(rightBar);
 
-      const mullion = new THREE.Mesh(
-        new THREE.BoxGeometry(0.035, hM - frameT * 2, frameD * 0.7),
-        activeAlum
-      );
-      mullion.position.set(0, hM * 0.5, 0);
-      winGroup.add(mullion);
+      const registerWindowMesh = (mesh: THREE.Mesh, interactable: boolean) => {
+        if (interactable) {
+          mesh.userData.spaceInteractElementId = element.id;
+        } else {
+          mesh.userData.spaceFixedWindowName = element.name;
+        }
+        handles.interactableMeshes.push(mesh);
+      };
 
-      const glass = new THREE.Mesh(
-        new THREE.BoxGeometry(wM - frameT * 2, hM - frameT * 2, 0.016),
-        windowGlassMat
-      );
-      glass.position.set(0, hM * 0.5, 0);
-      glass.renderOrder = 1;
-      winGroup.add(glass);
+      const buildSashPanel = (
+        sashW: number,
+        sashH: number,
+        interactable: boolean,
+        handleSide: 'left' | 'right' | 'bottom' | 'none'
+      ): THREE.Group => {
+        const sashGroup = new THREE.Group();
+        const railT = Math.min(0.028, sashW * 0.14, sashH * 0.14);
+        const sashD = 0.022;
+
+        const topRail = new THREE.Mesh(new THREE.BoxGeometry(sashW, railT, sashD), activeAlum);
+        topRail.position.set(0, sashH * 0.5 - railT * 0.5, 0);
+        registerWindowMesh(topRail, interactable);
+        sashGroup.add(topRail);
+
+        const botRail = new THREE.Mesh(new THREE.BoxGeometry(sashW, railT, sashD), activeAlum);
+        botRail.position.set(0, -sashH * 0.5 + railT * 0.5, 0);
+        registerWindowMesh(botRail, interactable);
+        sashGroup.add(botRail);
+
+        const leftStile = new THREE.Mesh(new THREE.BoxGeometry(railT, sashH, sashD), activeAlum);
+        leftStile.position.set(-sashW * 0.5 + railT * 0.5, 0, 0);
+        registerWindowMesh(leftStile, interactable);
+        sashGroup.add(leftStile);
+
+        const rightStile = new THREE.Mesh(new THREE.BoxGeometry(railT, sashH, sashD), activeAlum);
+        rightStile.position.set(sashW * 0.5 - railT * 0.5, 0, 0);
+        registerWindowMesh(rightStile, interactable);
+        sashGroup.add(rightStile);
+
+        const pane = new THREE.Mesh(
+          new THREE.BoxGeometry(
+            Math.max(0.04, sashW - railT * 2),
+            Math.max(0.04, sashH - railT * 2),
+            0.012
+          ),
+          windowGlassMat
+        );
+        pane.renderOrder = 1;
+        registerWindowMesh(pane, interactable);
+        sashGroup.add(pane);
+
+        if (handleSide === 'left' || handleSide === 'right') {
+          const latch = new THREE.Mesh(
+            new THREE.BoxGeometry(0.016, Math.min(0.11, sashH * 0.22), 0.036),
+            metalMat
+          );
+          latch.position.set(
+            handleSide === 'left' ? -sashW * 0.5 + railT * 0.8 : sashW * 0.5 - railT * 0.8,
+            0,
+            0
+          );
+          registerWindowMesh(latch, interactable);
+          sashGroup.add(latch);
+        } else if (handleSide === 'bottom') {
+          const pushHandle = new THREE.Mesh(
+            new THREE.BoxGeometry(Math.min(0.14, sashW * 0.28), 0.018, 0.04),
+            metalMat
+          );
+          pushHandle.position.set(0, -sashH * 0.5 + railT * 0.9, -outwardLocalZ * 0.018);
+          registerWindowMesh(pushHandle, interactable);
+          sashGroup.add(pushHandle);
+        }
+
+        return sashGroup;
+      };
+
+      if (winSpec.style === 'fixed') {
+        const glassH = Math.max(0.1, hM - frameT - sillH);
+        const glass = new THREE.Mesh(
+          new THREE.BoxGeometry(innerW, glassH, 0.016),
+          windowGlassMat
+        );
+        glass.position.set(0, sillH + glassH * 0.5, 0);
+        glass.renderOrder = 1;
+        registerWindowMesh(glass, false);
+        winGroup.add(glass);
+      } else if (winSpec.style === 'awning') {
+        const sashH = Math.max(0.14, hM - frameT - sillH);
+        const pivotGroup = new THREE.Group();
+        pivotGroup.position.set(0, hM - frameT, 0);
+        const sash = buildSashPanel(innerW, sashH, true, 'bottom');
+        sash.position.set(0, -sashH * 0.5, 0);
+        pivotGroup.add(sash);
+        winGroup.add(pivotGroup);
+
+        const winHandle: WindowSceneHandle = {
+          elementId: element.id,
+          mode: 'awning',
+          pivotGroup,
+          closedAngleXRad: 0,
+          openAngleXRad: -outwardLocalZ * 0.62,
+          currentProgress: initWinProgress,
+        };
+        applyWindowOpenProgress(winHandle, initWinProgress);
+        handles.windows.push(winHandle);
+      } else if (winSpec.style === 'split_fixed_top_sliding') {
+        const { topFixedCm } = computeWindowSplitHeightsCm(
+          element.heightCm,
+          winSpec.fixedTopHeightCm
+        );
+        const totalInnerH = Math.max(0.24, hM - frameT - sillH);
+        const transomH = 0.036;
+        const topGlassH = Math.max(
+          0.08,
+          Math.min(totalInnerH - 0.14, topFixedCm * CM_TO_M - transomH * 0.5)
+        );
+        const transomY = hM - frameT - topGlassH - transomH * 0.5;
+
+        const transom = new THREE.Mesh(
+          new THREE.BoxGeometry(innerW, transomH, frameD * 0.85),
+          activeAlum
+        );
+        transom.position.set(0, transomY, 0);
+        registerWindowMesh(transom, true);
+        winGroup.add(transom);
+
+        const upperGlass = new THREE.Mesh(
+          new THREE.BoxGeometry(innerW, topGlassH, 0.016),
+          windowGlassMat
+        );
+        upperGlass.position.set(0, transomY + transomH * 0.5 + topGlassH * 0.5, 0);
+        upperGlass.renderOrder = 1;
+        registerWindowMesh(upperGlass, true);
+        winGroup.add(upperGlass);
+
+        const lowH = Math.max(0.12, transomY - transomH * 0.5 - sillH);
+        const lowCenterY = sillH + lowH * 0.5;
+        const sashW = innerW * 0.5 + 0.016;
+
+        const fixedHalfSash = buildSashPanel(sashW, lowH, true, 'none');
+        fixedHalfSash.position.set(innerW * 0.25 - 0.006, lowCenterY, outwardLocalZ * 0.013);
+        winGroup.add(fixedHalfSash);
+
+        const closedSlideX = -innerW * 0.25 + 0.006;
+        const openSlideX = innerW * 0.21;
+        const slidingGroup = buildSashPanel(sashW, lowH, true, 'left');
+        slidingGroup.position.set(closedSlideX, lowCenterY, -outwardLocalZ * 0.013);
+        winGroup.add(slidingGroup);
+
+        const winHandle: WindowSceneHandle = {
+          elementId: element.id,
+          mode: 'split_fixed_top_sliding',
+          slidingGroup,
+          closedSlideX,
+          openSlideX,
+          currentProgress: initWinProgress,
+        };
+        applyWindowOpenProgress(winHandle, initWinProgress);
+        handles.windows.push(winHandle);
+      } else {
+        // Default: horizontal sliding window ('sliding')
+        const zoneH = Math.max(0.14, hM - frameT - sillH);
+        const zoneCenterY = sillH + zoneH * 0.5;
+        const sashW = innerW * 0.5 + 0.016;
+
+        const fixedHalfSash = buildSashPanel(sashW, zoneH, true, 'none');
+        fixedHalfSash.position.set(innerW * 0.25 - 0.006, zoneCenterY, outwardLocalZ * 0.013);
+        winGroup.add(fixedHalfSash);
+
+        const closedSlideX = -innerW * 0.25 + 0.006;
+        const openSlideX = innerW * 0.21;
+        const slidingGroup = buildSashPanel(sashW, zoneH, true, 'left');
+        slidingGroup.position.set(closedSlideX, zoneCenterY, -outwardLocalZ * 0.013);
+        winGroup.add(slidingGroup);
+
+        const winHandle: WindowSceneHandle = {
+          elementId: element.id,
+          mode: 'sliding',
+          slidingGroup,
+          closedSlideX,
+          openSlideX,
+          currentProgress: initWinProgress,
+        };
+        applyWindowOpenProgress(winHandle, initWinProgress);
+        handles.windows.push(winHandle);
+      }
 
       roomGroup.add(winGroup);
     } else if (element.kind === 'table') {

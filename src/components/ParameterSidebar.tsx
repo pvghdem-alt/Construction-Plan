@@ -48,6 +48,14 @@ import {
   isCabinetElementKind,
   resolveCabinetSpecForElement,
 } from '../utils/cabinetDesigner';
+import {
+  ALL_WINDOW_STYLES,
+  clampFixedTopHeightCm,
+  computeWindowSplitHeightsCm,
+  getFixedTopHeightBoundsCm,
+  sanitizeWindowSpec,
+  WINDOW_STYLE_META,
+} from '../utils/windowSpec';
 import { sanitizeCustomComponentSpec } from '../utils/customComponentDesigner';
 import type {
   CustomCabinetTemplate,
@@ -2715,25 +2723,104 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                           );
                         })()}
 
-                      {el.kind === 'window' && (
-                        <div>
-                          <label className="block text-[11px] text-slate-500 mb-0.5">
-                            窗台離地高 (cm)
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            value={el.elevationCm}
-                            aria-label={`${el.name} 窗台離地高`}
-                            onChange={(e) =>
-                              updateElement(el.id, {
-                                elevationCm: Math.max(0, Number(e.target.value) || 90),
-                              })
-                            }
-                            className="w-full px-2 py-1 text-xs font-mono tabular-nums border border-slate-200 rounded"
-                          />
-                        </div>
-                      )}
+                      {el.kind === 'window' && (() => {
+                        const winSpec = sanitizeWindowSpec(el.windowSpec, el.heightCm);
+                        const bounds = getFixedTopHeightBoundsCm(el.heightCm);
+                        const { topFixedCm, bottomSlidingCm } = computeWindowSplitHeightsCm(
+                          el.heightCm,
+                          winSpec.fixedTopHeightCm
+                        );
+                        return (
+                          <div className="space-y-2">
+                            <div>
+                              <label className="block text-[11px] text-slate-500 mb-0.5">
+                                窗台離地高 (cm)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={el.elevationCm}
+                                aria-label={`${el.name} 窗台離地高`}
+                                onChange={(e) =>
+                                  updateElement(el.id, {
+                                    elevationCm: Math.max(0, Number(e.target.value) || 90),
+                                  })
+                                }
+                                className="w-full px-2 py-1 text-xs font-mono tabular-nums border border-slate-200 rounded"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <span className="block text-[11px] text-slate-500">
+                                窗戶形式（雙擊畫布窗戶亦可調整）
+                              </span>
+                              <div className="grid grid-cols-2 gap-1 bg-slate-100 p-0.5 rounded">
+                                {ALL_WINDOW_STYLES.map((styleKey) => {
+                                  const active = winSpec.style === styleKey;
+                                  return (
+                                    <button
+                                      key={styleKey}
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        updateElement(el.id, {
+                                          windowSpec: sanitizeWindowSpec(
+                                            {
+                                              style: styleKey,
+                                              fixedTopHeightCm:
+                                                el.windowSpec?.fixedTopHeightCm ?? bounds.defaultCm,
+                                            },
+                                            el.heightCm
+                                          ),
+                                        });
+                                      }}
+                                      className={`py-1 px-1.5 text-[11px] rounded transition-colors truncate ${
+                                        active
+                                          ? 'bg-sky-600 text-white font-semibold shadow-xs'
+                                          : 'text-slate-600 hover:text-slate-900'
+                                      }`}
+                                    >
+                                      {WINDOW_STYLE_META[styleKey].label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                            {winSpec.style === 'split_fixed_top_sliding' && (
+                              <div>
+                                <div className="flex items-center justify-between text-[11px] text-slate-500 mb-0.5">
+                                  <span>上層固定窗高度 (cm)</span>
+                                  <span className="font-mono text-sky-700">
+                                    固定 {topFixedCm} / 推拉 {bottomSlidingCm}
+                                  </span>
+                                </div>
+                                <input
+                                  type="number"
+                                  min={bounds.minCm}
+                                  max={bounds.maxCm}
+                                  step={1}
+                                  value={topFixedCm}
+                                  aria-label={`${el.name} 上層固定窗高度`}
+                                  onChange={(e) =>
+                                    updateElement(el.id, {
+                                      windowSpec: sanitizeWindowSpec(
+                                        {
+                                          style: 'split_fixed_top_sliding',
+                                          fixedTopHeightCm: clampFixedTopHeightCm(
+                                            Number(e.target.value),
+                                            el.heightCm
+                                          ),
+                                        },
+                                        el.heightCm
+                                      ),
+                                    })
+                                  }
+                                  className="w-full px-2 py-1 text-xs font-mono tabular-nums border border-slate-200 rounded"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {!isOpening && placementMode === 'free' && isLightingElementKind(el.kind) && (
                         <div>

@@ -61,6 +61,18 @@ export type DoorSwing =
   | 'double-inward'
   | 'double-outward';
 
+export type WindowStyle =
+  | 'sliding'
+  | 'fixed'
+  | 'awning'
+  | 'split_fixed_top_sliding';
+
+export interface WindowSpec {
+  style: WindowStyle;
+  /** Height of upper fixed pane in cm when style === 'split_fixed_top_sliding' */
+  fixedTopHeightCm?: number;
+}
+
 export interface FloorplanLayer {
   id: string;
   name: string;
@@ -251,6 +263,8 @@ export interface FloorplanElement {
   /** Placement side relative to wall normal (when placement === 'wall') */
   side: ElementSide;
   swingDirection?: DoorSwing;
+  /** Window form specification (sliding / fixed / awning / split upper fixed + lower sliding) */
+  windowSpec?: WindowSpec;
   /** Show dashed care/clearance aisle outline around beds or furniture in 2D */
   showClearance?: boolean;
   /** Show distance callouts from all 4 sides of this item to surrounding neighbors/walls in 2D */
@@ -516,6 +530,7 @@ export interface ElevationOpeningItem {
   kind: 'door' | 'window';
   name: string;
   swingDirection?: DoorSwing;
+  windowSpec?: WindowSpec;
   /** +1 slides toward +S (screen right), -1 slides toward -S (screen left) in elevation view */
   slideSignInView?: 1 | -1;
   sStartCm: number;
