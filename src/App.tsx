@@ -98,6 +98,7 @@ import type {
   CustomComponentTemplate,
   FloorplanElement,
   FloorplanProject,
+  FloorplanRuler,
   InteriorWall,
   QuoteLineItem,
   SectionLine,
@@ -116,6 +117,10 @@ import {
   resolveElementPlacements,
   solveFloorplan,
 } from './utils/floorplanGeometry';
+import {
+  isRulerReferencingElement,
+  isRulerReferencingWall,
+} from './utils/rulerGeometry';
 import { exportFloorplanBundlePdf } from './utils/pdfExporter';
 import {
   commitBaselineToHistory,
@@ -231,8 +236,10 @@ export default function App() {
   const [selectedSectionId, setSelectedSectionId] = useState<string | null>(
     () => initialShared.project.sectionLines?.[0]?.id ?? null
   );
+  const [selectedRulerId, setSelectedRulerId] = useState<string | null>(null);
   const [sectionDrawMode, setSectionDrawMode] = useState(false);
   const [partitionDrawMode, setPartitionDrawMode] = useState(false);
+  const [rulerMode, setRulerMode] = useState(false);
   const [partitionDrawHeightCm, setPartitionDrawHeightCm] = useState<number | null>(110);
   const [magneticSnapEnabled, setMagneticSnapEnabled] = useState(true);
   const [showDimensions3D, setShowDimensions3D] = useState(true);
@@ -649,7 +656,9 @@ export default function App() {
     setSelectedEdgeId(null);
     setSelectedElementId(null);
     setSelectedSectionId(latest.project.sectionLines?.[0]?.id ?? null);
+    setSelectedRulerId(null);
     setSectionDrawMode(false);
+    setRulerMode(false);
     setProject(latest.project);
     setActiveCloudId(record.id);
     setActiveSharedId(null);
@@ -664,7 +673,9 @@ export default function App() {
     setSelectedEdgeId(null);
     setSelectedElementId(null);
     setSelectedSectionId(record.project.sectionLines?.[0]?.id ?? null);
+    setSelectedRulerId(null);
     setSectionDrawMode(false);
+    setRulerMode(false);
     setProject(record.project);
     setActiveCloudId(null);
     setActiveSharedId(record.id);
@@ -731,7 +742,9 @@ export default function App() {
       setSelectedEdgeId(null);
       setSelectedElementId(null);
       setSelectedSectionId(null);
+      setSelectedRulerId(null);
       setSectionDrawMode(false);
+      setRulerMode(false);
       setActiveCloudId(null);
       setActiveSharedId(null);
       if (preset === 'care-room') {
@@ -821,14 +834,25 @@ export default function App() {
 
   const handleDeleteElement = useCallback(
     (elementId: string) => {
+      const removedRuler = (projectRef.current.rulers ?? []).find(
+        (r) => r.id === selectedRulerId && isRulerReferencingElement(r, elementId)
+      );
       setProject((prev) => ({
         ...prev,
         elements: prev.elements.filter((el) => el.id !== elementId),
+        ...(prev.rulers
+          ? {
+              rulers: prev.rulers.filter((r) => !isRulerReferencingElement(r, elementId)),
+            }
+          : {}),
       }));
       setSelectedElementId((prev) => (prev === elementId ? null : prev));
       setEditingElementId((prev) => (prev === elementId ? null : prev));
+      if (removedRuler) {
+        setSelectedRulerId(null);
+      }
     },
-    [setProject]
+    [selectedRulerId, setProject]
   );
 
   const handleUpdateElement = useCallback(
@@ -979,7 +1003,10 @@ export default function App() {
 
   const handleSetSectionDrawMode = useCallback((active: boolean) => {
     setSectionDrawMode(active);
-    if (active) setPartitionDrawMode(false);
+    if (active) {
+      setPartitionDrawMode(false);
+      setRulerMode(false);
+    }
   }, []);
 
   const handleSetPartitionDrawMode = useCallback((active: boolean, heightCm?: number | null) => {
@@ -987,8 +1014,59 @@ export default function App() {
     if (heightCm !== undefined) {
       setPartitionDrawHeightCm(heightCm);
     }
-    if (active) setSectionDrawMode(false);
+    if (active) {
+      setSectionDrawMode(false);
+      setRulerMode(false);
+    }
   }, []);
+
+  const handleSetRulerMode = useCallback((active: boolean) => {
+    setRulerMode(active);
+    if (active) {
+      setSectionDrawMode(false);
+      setPartitionDrawMode(false);
+      setSelectedElementId(null);
+      setSelectedEdgeId(null);
+      setSelectedSectionId(null);
+    }
+  }, []);
+
+  const handleCreateRuler = useCallback(
+    (ruler: FloorplanRuler) => {
+      setProject((prev) => ({
+        ...prev,
+        rulers: [...(prev.rulers ?? []).slice(-39), ruler],
+      }));
+      setSelectedRulerId(ruler.id);
+      setSelectedElementId(null);
+      setSelectedEdgeId(null);
+      setSelectedSectionId(null);
+      setRulerMode(false);
+      showToast('已建立動態尺規，移動或旋轉物體時距離將即時更新');
+    },
+    [setProject, showToast]
+  );
+
+  const handleDeleteRuler = useCallback(
+    (rulerId: string) => {
+      setProject((prev) => ({
+        ...prev,
+        rulers: (prev.rulers ?? []).filter((r) => r.id !== rulerId),
+      }));
+      setSelectedRulerId((prev) => (prev === rulerId ? null : prev));
+      showToast('已刪除尺規');
+    },
+    [setProject, showToast]
+  );
+
+  const handleClearRulers = useCallback(() => {
+    setProject((prev) => ({
+      ...prev,
+      rulers: [],
+    }));
+    setSelectedRulerId(null);
+    showToast('已清除全部尺規');
+  }, [setProject, showToast]);
 
   const handleCreateInteriorWall = useCallback(
     (wall: InteriorWall) => {
@@ -1020,6 +1098,9 @@ export default function App() {
 
   const handleDeleteInteriorWall = useCallback(
     (wallId: string) => {
+      const removedRuler = (projectRef.current.rulers ?? []).find(
+        (r) => r.id === selectedRulerId && isRulerReferencingWall(r, wallId)
+      );
       setProject((prev) => {
         const remainingIw = (prev.interiorWalls ?? []).filter((w) => w.id !== wallId);
         const fallbackId = prev.edges[0]?.id ?? remainingIw[0]?.id ?? '';
@@ -1029,12 +1110,20 @@ export default function App() {
           elements: prev.elements
             .map((el) => (el.edgeId === wallId ? { ...el, edgeId: fallbackId } : el))
             .filter((el) => el.edgeId !== ''),
+          ...(prev.rulers
+            ? {
+                rulers: prev.rulers.filter((r) => !isRulerReferencingWall(r, wallId)),
+              }
+            : {}),
         };
       });
       setSelectedEdgeId((curr) => (curr === wallId ? null : curr));
+      if (removedRuler) {
+        setSelectedRulerId(null);
+      }
       showToast('已刪除隔間牆');
     },
-    [setProject, showToast]
+    [selectedRulerId, setProject, showToast]
   );
 
   const handleGrowPartitionFromWall = useCallback(
@@ -1387,6 +1476,11 @@ export default function App() {
       }
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selectedRulerId) {
+          e.preventDefault();
+          handleDeleteRuler(selectedRulerId);
+          return;
+        }
         if (selectedElementId) {
           e.preventDefault();
           handleDeleteElement(selectedElementId);
@@ -1417,6 +1511,13 @@ export default function App() {
                     el.edgeId === wallToDelete ? { ...el, edgeId: fallbackId } : el
                   )
                   .filter((el) => el.edgeId !== ''),
+                ...(prev.rulers
+                  ? {
+                      rulers: prev.rulers.filter(
+                        (r) => !isRulerReferencingWall(r, wallToDelete)
+                      ),
+                    }
+                  : {}),
               };
             });
             setSelectedEdgeId(null);
@@ -1436,6 +1537,7 @@ export default function App() {
     editingElementId,
     sectionDrawMode,
     partitionDrawMode,
+    selectedRulerId,
     selectedElementId,
     selectedSectionId,
     selectedEdgeId,
@@ -1445,6 +1547,7 @@ export default function App() {
     handlePasteElement,
     handleDeleteElement,
     handleDeleteSectionLine,
+    handleDeleteRuler,
     setProject,
   ]);
 
@@ -1467,7 +1570,9 @@ export default function App() {
         setSelectedEdgeId(null);
         setSelectedElementId(null);
         setSelectedSectionId(null);
+        setSelectedRulerId(null);
         setSectionDrawMode(false);
+        setRulerMode(false);
         setMobilePanel('canvas');
       }
     } catch {
@@ -1939,18 +2044,22 @@ export default function App() {
                 selectedEdgeId={selectedEdgeId}
                 selectedElementId={selectedElementId}
                 selectedSectionId={selectedSectionId}
+                selectedRulerId={selectedRulerId}
                 sectionDrawMode={isReadOnly ? false : sectionDrawMode}
                 partitionDrawMode={isReadOnly ? false : partitionDrawMode}
+                rulerMode={isReadOnly ? false : rulerMode}
                 partitionDrawHeightCm={partitionDrawHeightCm}
                 readOnly={isReadOnly}
                 magneticSnapEnabled={magneticSnapEnabled}
                 onToggleMagneticSnap={() => setMagneticSnapEnabled((v) => !v)}
                 onSetSectionDrawMode={isReadOnly ? undefined : handleSetSectionDrawMode}
                 onSetPartitionDrawMode={isReadOnly ? undefined : handleSetPartitionDrawMode}
+                onSetRulerMode={isReadOnly ? undefined : handleSetRulerMode}
                 onSetPartitionDrawHeightCm={isReadOnly ? undefined : setPartitionDrawHeightCm}
                 onSelectEdge={setSelectedEdgeId}
                 onSelectElement={setSelectedElementId}
                 onSelectSection={setSelectedSectionId}
+                onSelectRuler={setSelectedRulerId}
                 onMoveElement={isReadOnly ? undefined : handleMoveElement}
                 onSlideWallElement={isReadOnly ? undefined : handleSlideWallElement}
                 onDetachWallElement={isReadOnly ? undefined : handleDetachWallElement}
@@ -1975,6 +2084,9 @@ export default function App() {
                 onUpdateInteriorWall={isReadOnly ? undefined : handleUpdateInteriorWall}
                 onDeleteInteriorWall={isReadOnly ? undefined : handleDeleteInteriorWall}
                 onGrowPartitionFromWall={isReadOnly ? undefined : handleGrowPartitionFromWall}
+                onCreateRuler={isReadOnly ? undefined : handleCreateRuler}
+                onDeleteRuler={isReadOnly ? undefined : handleDeleteRuler}
+                onClearRulers={isReadOnly ? undefined : handleClearRulers}
               />
             )}
 
@@ -2002,18 +2114,22 @@ export default function App() {
                     selectedEdgeId={selectedEdgeId}
                     selectedElementId={selectedElementId}
                     selectedSectionId={selectedSectionId}
+                    selectedRulerId={selectedRulerId}
                     sectionDrawMode={isReadOnly ? false : sectionDrawMode}
                     partitionDrawMode={isReadOnly ? false : partitionDrawMode}
+                    rulerMode={isReadOnly ? false : rulerMode}
                     partitionDrawHeightCm={partitionDrawHeightCm}
                     readOnly={isReadOnly}
                     magneticSnapEnabled={magneticSnapEnabled}
                     onToggleMagneticSnap={() => setMagneticSnapEnabled((v) => !v)}
                     onSetSectionDrawMode={isReadOnly ? undefined : handleSetSectionDrawMode}
                     onSetPartitionDrawMode={isReadOnly ? undefined : handleSetPartitionDrawMode}
+                    onSetRulerMode={isReadOnly ? undefined : handleSetRulerMode}
                     onSetPartitionDrawHeightCm={isReadOnly ? undefined : setPartitionDrawHeightCm}
                     onSelectEdge={setSelectedEdgeId}
                     onSelectElement={setSelectedElementId}
                     onSelectSection={setSelectedSectionId}
+                    onSelectRuler={setSelectedRulerId}
                     onMoveElement={isReadOnly ? undefined : handleMoveElement}
                     onSlideWallElement={isReadOnly ? undefined : handleSlideWallElement}
                     onDetachWallElement={isReadOnly ? undefined : handleDetachWallElement}
@@ -2038,6 +2154,9 @@ export default function App() {
                     onUpdateInteriorWall={isReadOnly ? undefined : handleUpdateInteriorWall}
                     onDeleteInteriorWall={isReadOnly ? undefined : handleDeleteInteriorWall}
                     onGrowPartitionFromWall={isReadOnly ? undefined : handleGrowPartitionFromWall}
+                    onCreateRuler={isReadOnly ? undefined : handleCreateRuler}
+                    onDeleteRuler={isReadOnly ? undefined : handleDeleteRuler}
+                    onClearRulers={isReadOnly ? undefined : handleClearRulers}
                   />
                 </div>
                 <div className="min-h-0 relative">

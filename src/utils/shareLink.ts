@@ -4,6 +4,7 @@ import type {
   FloorplanElement,
   FloorplanLayer,
   FloorplanProject,
+  FloorplanRuler,
   InteriorWall,
   QuoteAreaUnit,
   QuoteLineItem,
@@ -19,6 +20,7 @@ import {
   sanitizeCabinetSpec,
 } from './cabinetDesigner';
 import { sanitizeCustomComponentSpec } from './customComponentDesigner';
+import { parseRulersFromCloud } from './cloudFloorplanCodec';
 
 const ALLOWED_QUOTE_TARGETS = new Set<QuoteSurfaceTarget>([
   'ceiling',
@@ -325,6 +327,8 @@ export function sanitizeSharedProject(raw: unknown): FloorplanProject | null {
         })
     : [];
 
+  const rulers: FloorplanRuler[] = parseRulersFromCloud(rec.rulers);
+
   return {
     projectName: clampString(rec.projectName, '分享空間平面圖', 100),
     ceilingHeightCm: Math.min(1000, Math.max(100, finiteOr(rec.ceilingHeightCm, 250))),
@@ -337,6 +341,7 @@ export function sanitizeSharedProject(raw: unknown): FloorplanProject | null {
     ...(interiorWalls.length > 0 ? { interiorWalls } : {}),
     elements,
     ...(sectionLines.length > 0 ? { sectionLines } : {}),
+    ...(rulers.length > 0 ? { rulers } : {}),
     ...(sanitizeHexColor(rec.wallColor) ? { wallColor: sanitizeHexColor(rec.wallColor) } : {}),
     ...(sanitizeHexColor(rec.floorColor) ? { floorColor: sanitizeHexColor(rec.floorColor) } : {}),
     ...(layers.length > 0 ? { layers } : {}),
@@ -434,6 +439,9 @@ export function compactProjectForShare(project: FloorplanProject): Record<string
   }
   if (project.sectionLines && project.sectionLines.length > 0) {
     out.sectionLines = project.sectionLines;
+  }
+  if (project.rulers && project.rulers.length > 0) {
+    out.rulers = project.rulers;
   }
   if (project.wallColor) out.wallColor = project.wallColor;
   if (project.floorColor) out.floorColor = project.floorColor;

@@ -48,6 +48,12 @@ import {
   sanitizeSharedProject,
   SHORT_LINK_ID_REGEX,
 } from '../utils/shareLink';
+import {
+  parseInteriorWallsFromCloud,
+  parseRulersFromCloud,
+  sanitizeInteriorWallForCloud,
+  sanitizeRulerForCloud,
+} from '../utils/cloudFloorplanCodec';
 
 export interface CloudFloorplanRecord {
   id: string;
@@ -92,22 +98,6 @@ function sanitizeEdge(edge: WallEdge, idx: number): Record<string, unknown> {
   };
   if (typeof edge.note === 'string' && edge.note.trim()) {
     out.note = edge.note.trim().slice(0, 200);
-  }
-  return out;
-}
-
-function sanitizeInteriorWall(wall: InteriorWall, idx: number): Record<string, unknown> {
-  const out: Record<string, unknown> = {
-    id: clampString(wall.id, `iw-${idx + 1}`, 64),
-    label: clampString(wall.label, `I${idx + 1}`, 80),
-    startXCm: Math.round(finiteOr(wall.startXCm, 0) * 10) / 10,
-    startYCm: Math.round(finiteOr(wall.startYCm, 0) * 10) / 10,
-    lengthCm: Math.max(1, finiteOr(wall.lengthCm, 100)),
-    angleDeg: ((finiteOr(wall.angleDeg, 0) % 360) + 360) % 360,
-    hasWall: Boolean(wall.hasWall),
-  };
-  if (typeof wall.note === 'string' && wall.note.trim()) {
-    out.note = wall.note.trim().slice(0, 200);
   }
   return out;
 }
@@ -254,9 +244,15 @@ function buildFloorplanBodyPayload(
   }
 ): Record<string, unknown> {
   const safeEdges = project.edges.slice(0, 60).map(sanitizeEdge);
-  const safeInteriorWalls = (project.interiorWalls ?? []).slice(0, 40).map(sanitizeInteriorWall);
+  const safeInteriorWalls = (project.interiorWalls ?? [])
+    .slice(0, 40)
+    .map(sanitizeInteriorWallForCloud);
   const safeElements = project.elements.slice(0, 120).map(sanitizeElement);
   const safeSectionLines = (project.sectionLines ?? []).slice(0, 20).map(sanitizeSectionLine);
+  const safeRulers = (project.rulers ?? [])
+    .slice(0, 40)
+    .map(sanitizeRulerForCloud)
+    .filter((r): r is Record<string, unknown> => r !== null);
   const safeLayers = (project.layers ?? []).slice(0, 30).map(sanitizeLayer);
   const safeQuoteItems = (project.quoteItems ?? []).slice(0, 200).map(sanitizeQuoteItem);
   const safeWallColor = sanitizeHexColor(project.wallColor);
@@ -274,6 +270,7 @@ function buildFloorplanBodyPayload(
     interiorWalls: safeInteriorWalls,
     elements: safeElements,
     sectionLines: safeSectionLines,
+    rulers: safeRulers,
     layers: safeLayers,
     quoteItems: safeQuoteItems,
     summary: {
@@ -324,6 +321,8 @@ function parseFloorplanDocData(
 } {
   const updatedTs = d.updatedAt instanceof Timestamp ? d.updatedAt.toMillis() : Date.now();
   const createdTs = d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : updatedTs;
+  const parsedInteriorWalls = parseInteriorWallsFromCloud(d.interiorWalls);
+  const parsedRulers = parseRulersFromCloud(d.rulers);
   const proj: FloorplanProject = {
     projectName: String(d.projectName || '未命名專案'),
     ceilingHeightCm: Number(d.ceilingHeightCm) || 250,
@@ -333,13 +332,12 @@ function parseFloorplanDocData(
     snapToleranceDeg: Number(d.snapToleranceDeg ?? 8),
     forceClose: Boolean(d.forceClose),
     edges: Array.isArray(d.edges) ? (d.edges as WallEdge[]) : [],
-    ...(Array.isArray(d.interiorWalls) && d.interiorWalls.length > 0
-      ? { interiorWalls: d.interiorWalls as InteriorWall[] }
-      : {}),
+    ...(parsedInteriorWalls.length > 0 ? { interiorWalls: parsedInteriorWalls } : {}),
     elements: Array.isArray(d.elements) ? (d.elements as FloorplanElement[]) : [],
     ...(Array.isArray(d.sectionLines) && d.sectionLines.length > 0
       ? { sectionLines: d.sectionLines as SectionLine[] }
       : {}),
+    ...(parsedRulers.length > 0 ? { rulers: parsedRulers } : {}),
     ...(sanitizeHexColor(d.wallColor) ? { wallColor: sanitizeHexColor(d.wallColor) } : {}),
     ...(sanitizeHexColor(d.floorColor) ? { floorColor: sanitizeHexColor(d.floorColor) } : {}),
     ...(Array.isArray(d.layers) && d.layers.length > 0

@@ -89,6 +89,18 @@
           "type": "array",
           "description": "Optional architectural section lines for elevation views (max 20)"
         },
+        "rulers": {
+          "type": "array",
+          "description": "Optional associative 2D ruler measurements anchored to objects and walls (max 40)"
+        },
+        "rulers": {
+          "type": "array",
+          "description": "Optional associative 2D ruler measurements anchored to objects and walls (max 40)"
+        },
+        "rulers": {
+          "type": "array",
+          "description": "Optional associative 2D ruler measurements anchored to objects and walls (max 40)"
+        },
         "wallColor": {
           "type": "string",
           "description": "Optional hex wall surface color",

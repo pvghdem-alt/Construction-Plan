@@ -87,6 +87,7 @@ import {
   sanitizeHexColor,
   WALL_COLOR_PRESETS,
 } from '../utils/floorplanGeometry';
+import { isRulerReferencingWall } from '../utils/rulerGeometry';
 
 interface ParameterSidebarProps {
   project: FloorplanProject;
@@ -124,6 +125,70 @@ const ANGLE_QUICK_OPTIONS = [
   { deg: 270, label: '270° 上' },
   { deg: 135, label: '135° 斜' },
 ];
+
+const InteriorWallHeightInput: React.FC<{
+  effectiveHeightCm: number;
+  ceilingHeightCm: number;
+  ariaLabel: string;
+  onChangeHeightCm: (nextHeightCm: number | undefined) => void;
+}> = ({ effectiveHeightCm, ceilingHeightCm, ariaLabel, onChangeHeightCm }) => {
+  const roundedExternal = String(Math.round(effectiveHeightCm));
+  const [draft, setDraft] = useState(roundedExternal);
+  const [isFocused, setIsFocused] = useState(false);
+
+  React.useEffect(() => {
+    if (!isFocused) {
+      setDraft(roundedExternal);
+    }
+  }, [roundedExternal, isFocused]);
+
+  const commitDraft = (rawStr: string) => {
+    const parsed = Number(rawStr);
+    if (!rawStr.trim() || !Number.isFinite(parsed)) {
+      setDraft(roundedExternal);
+      return;
+    }
+    const clamped = Math.max(10, Math.min(ceilingHeightCm, Math.round(parsed * 10) / 10));
+    const normalized = clamped >= ceilingHeightCm ? undefined : clamped;
+    onChangeHeightCm(normalized);
+    setDraft(String(Math.round(normalized ?? ceilingHeightCm)));
+  };
+
+  return (
+    <input
+      type="number"
+      min={10}
+      max={ceilingHeightCm}
+      step={5}
+      value={isFocused ? draft : roundedExternal}
+      aria-label={ariaLabel}
+      onFocus={() => {
+        setIsFocused(true);
+        setDraft(roundedExternal);
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        const parsed = Number(raw);
+        if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 10) {
+          const clamped = Math.min(ceilingHeightCm, Math.round(parsed * 10) / 10);
+          onChangeHeightCm(clamped >= ceilingHeightCm ? undefined : clamped);
+        }
+      }}
+      onBlur={() => {
+        setIsFocused(false);
+        commitDraft(draft);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          commitDraft(draft);
+          e.currentTarget.blur();
+        }
+      }}
+      className="w-full px-1.5 py-1 text-xs font-mono tabular-nums border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+    />
+  );
+};
 
 export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
   project,
@@ -238,6 +303,11 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
         elements: prev.elements
           .map((el) => (el.edgeId === edgeId ? { ...el, edgeId: fallbackId } : el))
           .filter((el) => el.edgeId !== ''),
+        ...(prev.rulers
+          ? {
+              rulers: prev.rulers.filter((r) => !isRulerReferencingWall(r, edgeId)),
+            }
+          : {}),
       };
     });
   };
@@ -1314,23 +1384,13 @@ export const ParameterSidebar: React.FC<ParameterSidebarProps> = ({
                             <label className="block text-[10.5px] text-slate-500 mb-0.5">
                               高度 (cm)
                             </label>
-                            <input
-                              type="number"
-                              min={10}
-                              max={project.ceilingHeightCm}
-                              step={5}
-                              value={Math.round(effectiveH)}
-                              aria-label={`${iw.label} 高度公分`}
-                              onChange={(e) => {
-                                const val = Math.max(
-                                  10,
-                                  Math.min(project.ceilingHeightCm, Number(e.target.value) || 110)
-                                );
-                                updateInteriorWall(iw.id, {
-                                  heightCm: val >= project.ceilingHeightCm ? undefined : val,
-                                });
-                              }}
-                              className="w-full px-1.5 py-1 text-xs font-mono tabular-nums border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                            <InteriorWallHeightInput
+                              effectiveHeightCm={effectiveH}
+                              ceilingHeightCm={project.ceilingHeightCm}
+                              ariaLabel={`${iw.label} 高度公分`}
+                              onChangeHeightCm={(nextHeightCm) =>
+                                updateInteriorWall(iw.id, { heightCm: nextHeightCm })
+                              }
                             />
                           </div>
                           <div>

@@ -286,6 +286,44 @@ export interface SectionLine {
   viewDirection: 1 | -1;
 }
 
+export type RulerElementSide = 'left' | 'right' | 'back' | 'front';
+
+export type RulerAnchor =
+  | {
+      kind: 'element-side';
+      elementId: string;
+      side: RulerElementSide;
+    }
+  | {
+      kind: 'element';
+      elementId: string;
+    }
+  | {
+      kind: 'wall';
+      wallId: string;
+    };
+
+export interface FloorplanRuler {
+  id: string;
+  from: RulerAnchor;
+  to: RulerAnchor;
+  label?: string;
+}
+
+export interface SolvedRulerMeasurement {
+  id: string;
+  ruler: FloorplanRuler;
+  start: Point2D;
+  end: Point2D;
+  distanceCm: number;
+  fromLabel: string;
+  toLabel: string;
+  fromSegments: Array<{ a: Point2D; b: Point2D }>;
+  toSegments: Array<{ a: Point2D; b: Point2D }>;
+  resolvedFromSide?: RulerElementSide;
+  resolvedToSide?: RulerElementSide;
+}
+
 export interface FloorplanProject {
   projectName: string;
   ceilingHeightCm: number;
@@ -298,6 +336,7 @@ export interface FloorplanProject {
   interiorWalls?: InteriorWall[];
   elements: FloorplanElement[];
   sectionLines?: SectionLine[];
+  rulers?: FloorplanRuler[];
   wallColor?: string;
   floorColor?: string;
   layers?: FloorplanLayer[];

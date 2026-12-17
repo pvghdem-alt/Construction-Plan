@@ -17,6 +17,7 @@ import {
   Magnet,
   Lightbulb,
   PenTool,
+  PencilRuler,
 } from 'lucide-react';
 import { isLightingElementKind } from '../utils/firstPersonNavigation';
 import {
@@ -30,8 +31,10 @@ import {
 } from '../utils/customComponentDesigner';
 import type {
   FloorplanProject,
+  FloorplanRuler,
   InteriorWall,
   Point2D,
+  RulerAnchor,
   SectionLine,
   SnapGuideLine,
   SolvedFloorplan,
@@ -60,6 +63,14 @@ import {
   snapPartitionEndPoint,
   snapPointToFloorplanWalls,
 } from '../utils/floorplanGeometry';
+import {
+  areRulerAnchorsSameTarget,
+  pickRulerAnchorAtPoint,
+  resolveFloorplanRulers,
+  resolveRulerMeasurement,
+  type PickedRulerTarget,
+  type Segment2D,
+} from '../utils/rulerGeometry';
 
 export interface Floorplan2DHandle {
   exportSvg: () => void;
@@ -74,18 +85,22 @@ interface Floorplan2DCanvasProps {
   selectedEdgeId: string | null;
   selectedElementId: string | null;
   selectedSectionId?: string | null;
+  selectedRulerId?: string | null;
   sectionDrawMode?: boolean;
   partitionDrawMode?: boolean;
+  rulerMode?: boolean;
   partitionDrawHeightCm?: number | null;
   magneticSnapEnabled?: boolean;
   readOnly?: boolean;
   onSetSectionDrawMode?: (active: boolean) => void;
   onSetPartitionDrawMode?: (active: boolean, heightCm?: number | null) => void;
+  onSetRulerMode?: (active: boolean) => void;
   onSetPartitionDrawHeightCm?: (heightCm: number | null) => void;
   onToggleMagneticSnap?: () => void;
   onSelectEdge: (edgeId: string | null) => void;
   onSelectElement: (elementId: string | null) => void;
   onSelectSection?: (sectionId: string | null) => void;
+  onSelectRuler?: (rulerId: string | null) => void;
   onMoveElement?: (elementId: string, xCm: number, yCm: number) => void;
   onSlideWallElement?: (elementId: string, offsetCm: number) => void;
   onDetachWallElement?: (elementId: string, xCm: number, yCm: number, rotationDeg: number) => void;
@@ -115,6 +130,9 @@ interface Floorplan2DCanvasProps {
   onUpdateInteriorWall?: (wallId: string, patch: Partial<InteriorWall>) => void;
   onDeleteInteriorWall?: (wallId: string) => void;
   onGrowPartitionFromWall?: (hostWallId: string, heightCm?: number, lengthCm?: number) => void;
+  onCreateRuler?: (ruler: FloorplanRuler) => void;
+  onDeleteRuler?: (rulerId: string) => void;
+  onClearRulers?: () => void;
 }
 
 interface LabelBox {
@@ -152,18 +170,22 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       selectedEdgeId,
       selectedElementId,
       selectedSectionId = null,
+      selectedRulerId = null,
       sectionDrawMode = false,
       partitionDrawMode = false,
+      rulerMode = false,
       partitionDrawHeightCm = 110,
       magneticSnapEnabled,
       readOnly = false,
       onSetSectionDrawMode,
       onSetPartitionDrawMode,
+      onSetRulerMode,
       onSetPartitionDrawHeightCm,
       onToggleMagneticSnap,
       onSelectEdge,
       onSelectElement,
       onSelectSection,
+      onSelectRuler,
       onMoveElement,
       onSlideWallElement,
       onDetachWallElement,
@@ -186,6 +208,9 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       onUpdateInteriorWall,
       onDeleteInteriorWall,
       onGrowPartitionFromWall,
+      onCreateRuler,
+      onDeleteRuler,
+      onClearRulers,
     },
     ref
   ) {
@@ -222,6 +247,12 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       y: number;
       kind: 'endpoint' | 'wall' | 'grid' | null;
     } | null>(null);
+    const [draftRulerFrom, setDraftRulerFrom] = useState<{
+      anchor: RulerAnchor;
+      label: string;
+      segments: Segment2D[];
+    } | null>(null);
+    const [hoverRulerPick, setHoverRulerPick] = useState<PickedRulerTarget | null>(null);
     const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
     const panMovedRef = useRef(false);
     const suppressNextSvgClickRef = useRef(false);
@@ -285,6 +316,40 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
         setPartitionHoverSnap(null);
       }
     }, [partitionDrawMode]);
+
+    useEffect(() => {
+      if (!rulerMode) {
+        setDraftRulerFrom(null);
+        setHoverRulerPick(null);
+      }
+    }, [rulerMode]);
+
+    useEffect(() => {
+      if (!rulerMode) return;
+      const onEsc = (ev: KeyboardEvent) => {
+        if (ev.key !== 'Escape') return;
+        ev.preventDefault();
+        if (draftRulerFrom) {
+          setDraftRulerFrom(null);
+          setHoverRulerPick(null);
+        } else {
+          onSetRulerMode?.(false);
+        }
+      };
+      window.addEventListener('keydown', onEsc);
+      return () => window.removeEventListener('keydown', onEsc);
+    }, [rulerMode, draftRulerFrom, onSetRulerMode]);
+
+    const solvedRulers = useMemo(
+      () =>
+        resolveFloorplanRulers(
+          project.rulers,
+          solved,
+          placements,
+          project.wallThicknessCm
+        ),
+      [project.rulers, solved, placements, project.wallThicknessCm]
+    );
 
     const fitToView = useCallback(() => {
       setZoom(1);
@@ -603,6 +668,24 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
           return;
         }
 
+        if (!readOnly && rulerMode) {
+          const wp = clientToWorldCm(e.clientX, e.clientY);
+          if (wp) {
+            const picked = pickRulerAnchorAtPoint(
+              wp,
+              solved,
+              placements,
+              project.wallThicknessCm,
+              {
+                draftFrom: draftRulerFrom?.anchor ?? null,
+                maxPickDistanceCm: Math.max(18, 22 * viewMetrics.unitScale),
+              }
+            );
+            setHoverRulerPick(picked);
+          }
+          return;
+        }
+
         if (!readOnly && partitionDrawMode) {
           const wp = clientToWorldCm(e.clientX, e.clientY);
           if (wp) {
@@ -848,11 +931,14 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       [
         draftPartition,
         readOnly,
+        rulerMode,
+        draftRulerFrom,
         partitionDrawMode,
         draftSection,
         isDragging,
         viewMetrics.vbW,
         viewMetrics.vbH,
+        viewMetrics.unitScale,
         project.sectionLines,
         project.wallThicknessCm,
         solved,
@@ -1064,7 +1150,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
         <svg
           ref={svgRef}
           className={`w-full h-full touch-none ${
-            sectionDrawMode || partitionDrawMode
+            sectionDrawMode || partitionDrawMode || rulerMode
               ? 'cursor-crosshair'
               : isDragging
                 ? 'cursor-grabbing'
@@ -1073,11 +1159,53 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
           viewBox={`${viewMetrics.vbX} ${viewMetrics.vbY} ${viewMetrics.vbW} ${viewMetrics.vbH}`}
           preserveAspectRatio="xMidYMid meet"
           onWheel={handleWheel}
+          onPointerDownCapture={(e) => {
+            if (!readOnly && rulerMode && e.button === 0) {
+              e.stopPropagation();
+            }
+          }}
+          onClickCapture={(e) => {
+            if (readOnly || !rulerMode) return;
+            e.stopPropagation();
+            const wp = clientToWorldCm(e.clientX, e.clientY);
+            if (!wp) return;
+            const picked = pickRulerAnchorAtPoint(
+              wp,
+              solved,
+              placements,
+              project.wallThicknessCm,
+              {
+                draftFrom: draftRulerFrom?.anchor ?? null,
+                maxPickDistanceCm: Math.max(18, 22 * viewMetrics.unitScale),
+              }
+            );
+            if (!picked) return;
+            if (!draftRulerFrom) {
+              setDraftRulerFrom({
+                anchor: picked.anchor,
+                label: picked.label,
+                segments: picked.segments,
+              });
+              setHoverRulerPick(null);
+            } else if (
+              onCreateRuler &&
+              !areRulerAnchorsSameTarget(draftRulerFrom.anchor, picked.anchor)
+            ) {
+              onCreateRuler({
+                id: `ruler-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                from: draftRulerFrom.anchor,
+                to: picked.anchor,
+              });
+              setDraftRulerFrom(null);
+              setHoverRulerPick(null);
+            }
+          }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
           onClick={(e) => {
+            if (rulerMode) return;
             if (suppressNextSvgClickRef.current) {
               suppressNextSvgClickRef.current = false;
               return;
@@ -1086,6 +1214,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               onSelectEdge(null);
               onSelectElement(null);
               onSelectSection?.(null);
+              onSelectRuler?.(null);
             }
           }}
         >
@@ -1171,6 +1300,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                   e.stopPropagation();
                   onSelectEdge(se.edge.id);
                   onSelectElement(null);
+                  onSelectRuler?.(null);
                 }}
               >
                 {/* Hit area for easy clicking */}
@@ -1239,11 +1369,12 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                 data-testid={`interior-wall-${iw.id}`}
                 className={!readOnly && onUpdateInteriorWall && !partitionDrawMode ? 'cursor-move' : 'cursor-pointer'}
                 onPointerDown={(e) => {
-                  if (e.button !== 0 || readOnly || partitionDrawMode || sectionDrawMode) return;
+                  if (e.button !== 0 || readOnly || partitionDrawMode || sectionDrawMode || rulerMode) return;
                   e.stopPropagation();
                   onSelectEdge(iw.id);
                   onSelectElement(null);
                   onSelectSection?.(null);
+                  onSelectRuler?.(null);
                   if (onUpdateInteriorWall && rawIw) {
                     onBeginElementInteraction?.();
                     draggingPartitionBodyRef.current = {
@@ -1262,6 +1393,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                   onSelectEdge(iw.id);
                   onSelectElement(null);
                   onSelectSection?.(null);
+                  onSelectRuler?.(null);
                 }}
               >
                 <line
@@ -1448,7 +1580,8 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               e.stopPropagation();
               onSelectElement(element.id);
               onSelectEdge(null);
-              if (readOnly || e.button !== 0) return;
+              onSelectRuler?.(null);
+              if (readOnly || e.button !== 0 || rulerMode) return;
               if (isFree && onMoveElement) {
                 onBeginElementInteraction?.();
                 suppressNextSvgClickRef.current = true;
@@ -4765,6 +4898,210 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
             </g>
           )}
 
+          {/* Committed Associative Rulers (Update Live During Drag/Rotate/Resize) */}
+          {solvedRulers.map((r) => {
+            const isSel = selectedRulerId === r.id;
+            const dx = r.end.x - r.start.x;
+            const dy = r.end.y - r.start.y;
+            const distLen = Math.hypot(dx, dy);
+            const ux = distLen > 1e-4 ? dx / distLen : 1;
+            const uy = distLen > 1e-4 ? dy / distLen : 0;
+            const nx = -uy;
+            const ny = ux;
+            const tickLen = 6 * s;
+            const midX = (r.start.x + r.end.x) * 0.5;
+            const midY = (r.start.y + r.end.y) * 0.5;
+            const labelOffset = distLen < 36 * s ? 16 * s : 0;
+            const lblX = midX + nx * labelOffset;
+            const lblY = midY + ny * labelOffset;
+            const txt = formatDimension(r.distanceCm, project.unit);
+            const bw = Math.max(44, txt.length * 7.2 + 14) * s;
+            const bh = 18 * s;
+            const lineColor = isSel ? '#0284c7' : '#0891b2';
+
+            return (
+              <g
+                key={r.id}
+                data-interactive="true"
+                data-testid={`ruler-line-${r.id}`}
+                className="cursor-pointer"
+                onPointerDown={(e) => {
+                  if (rulerMode) return;
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  if (rulerMode) return;
+                  e.stopPropagation();
+                  onSelectRuler?.(r.id);
+                  onSelectElement(null);
+                  onSelectEdge(null);
+                  onSelectSection?.(null);
+                }}
+              >
+                {isSel &&
+                  [...r.fromSegments, ...r.toSegments].map((seg, segIdx) => (
+                    <line
+                      key={`anchor-hl-${segIdx}`}
+                      x1={seg.a.x}
+                      y1={seg.a.y}
+                      x2={seg.b.x}
+                      y2={seg.b.y}
+                      stroke="#06b6d4"
+                      strokeWidth={3.5 * s}
+                      strokeLinecap="round"
+                      strokeOpacity="0.85"
+                    />
+                  ))}
+                <line
+                  x1={r.start.x}
+                  y1={r.start.y}
+                  x2={r.end.x}
+                  y2={r.end.y}
+                  stroke="transparent"
+                  strokeWidth={18 * s}
+                />
+                <line
+                  x1={r.start.x}
+                  y1={r.start.y}
+                  x2={r.end.x}
+                  y2={r.end.y}
+                  stroke={lineColor}
+                  strokeWidth={(isSel ? 2.6 : 2) * s}
+                  strokeDasharray={isSel ? undefined : `${6 * s} ${3 * s}`}
+                />
+                <line
+                  x1={r.start.x - nx * tickLen}
+                  y1={r.start.y - ny * tickLen}
+                  x2={r.start.x + nx * tickLen}
+                  y2={r.start.y + ny * tickLen}
+                  stroke={lineColor}
+                  strokeWidth={2 * s}
+                />
+                <line
+                  x1={r.end.x - nx * tickLen}
+                  y1={r.end.y - ny * tickLen}
+                  x2={r.end.x + nx * tickLen}
+                  y2={r.end.y + ny * tickLen}
+                  stroke={lineColor}
+                  strokeWidth={2 * s}
+                />
+                <circle cx={r.start.x} cy={r.start.y} r={3.2 * s} fill={lineColor} />
+                <circle cx={r.end.x} cy={r.end.y} r={3.2 * s} fill={lineColor} />
+                <rect
+                  x={lblX - bw * 0.5}
+                  y={lblY - bh * 0.5}
+                  width={bw}
+                  height={bh}
+                  rx={4 * s}
+                  fill={isSel ? '#0369a1' : '#ffffff'}
+                  stroke={lineColor}
+                  strokeWidth={(isSel ? 1.8 : 1.4) * s}
+                />
+                <text
+                  x={lblX}
+                  y={lblY + 0.5 * s}
+                  data-testid={`ruler-label-${r.id}`}
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fill={isSel ? '#ffffff' : '#0e7490'}
+                  fontSize={10 * s}
+                  fontWeight="700"
+                  className="font-mono tabular-nums select-none"
+                >
+                  {txt}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* Associative Ruler Mode Interactive Hover & Preview Overlay */}
+          {rulerMode && (
+            <g className="pointer-events-none" data-export-exclude="true">
+              {draftRulerFrom &&
+                draftRulerFrom.segments.map((seg, idx) => (
+                  <line
+                    key={`draft-from-${idx}`}
+                    x1={seg.a.x}
+                    y1={seg.a.y}
+                    x2={seg.b.x}
+                    y2={seg.b.y}
+                    stroke="#0891b2"
+                    strokeWidth={4.5 * s}
+                    strokeLinecap="round"
+                  />
+                ))}
+              {hoverRulerPick &&
+                hoverRulerPick.segments.map((seg, idx) => (
+                  <line
+                    key={`hover-pick-${idx}`}
+                    x1={seg.a.x}
+                    y1={seg.a.y}
+                    x2={seg.b.x}
+                    y2={seg.b.y}
+                    stroke={draftRulerFrom ? '#f59e0b' : '#0284c7'}
+                    strokeWidth={4.5 * s}
+                    strokeLinecap="round"
+                  />
+                ))}
+              {(() => {
+                if (!draftRulerFrom || !hoverRulerPick) return null;
+                if (areRulerAnchorsSameTarget(draftRulerFrom.anchor, hoverRulerPick.anchor)) {
+                  return null;
+                }
+                const preview = resolveRulerMeasurement(
+                  {
+                    id: 'draft-preview',
+                    from: draftRulerFrom.anchor,
+                    to: hoverRulerPick.anchor,
+                  },
+                  solved,
+                  placements,
+                  project.wallThicknessCm
+                );
+                if (!preview) return null;
+                const midX = (preview.start.x + preview.end.x) * 0.5;
+                const midY = (preview.start.y + preview.end.y) * 0.5;
+                const txt = formatDimension(preview.distanceCm, project.unit);
+                const bw = Math.max(46, txt.length * 7.2 + 14) * s;
+                return (
+                  <g>
+                    <line
+                      x1={preview.start.x}
+                      y1={preview.start.y}
+                      x2={preview.end.x}
+                      y2={preview.end.y}
+                      stroke="#0891b2"
+                      strokeWidth={2.4 * s}
+                      strokeDasharray={`${5 * s} ${3 * s}`}
+                    />
+                    <circle cx={preview.start.x} cy={preview.start.y} r={3.5 * s} fill="#0891b2" />
+                    <circle cx={preview.end.x} cy={preview.end.y} r={3.5 * s} fill="#f59e0b" />
+                    <rect
+                      x={midX - bw * 0.5}
+                      y={midY - 9 * s}
+                      width={bw}
+                      height={18 * s}
+                      rx={4 * s}
+                      fill="#0f172a"
+                    />
+                    <text
+                      x={midX}
+                      y={midY + 0.5 * s}
+                      textAnchor="middle"
+                      dominantBaseline="central"
+                      fill="#ffffff"
+                      fontSize={10 * s}
+                      fontWeight="700"
+                      className="font-mono tabular-nums"
+                    >
+                      {txt}
+                    </text>
+                  </g>
+                );
+              })()}
+            </g>
+          )}
+
           {/* Magnetic Snap Alignment Guides (active only while dragging) */}
           {snapGuides.length > 0 && (
             <g className="pointer-events-none" data-export-exclude="true">
@@ -4810,6 +5147,40 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
             </g>
           )}
         </svg>
+
+        {/* Associative Ruler Mode Top Prompt Banner */}
+        {rulerMode && (
+          <div
+            data-testid="ruler-mode-banner"
+            className="absolute top-2.5 sm:top-3 left-1/2 -translate-x-1/2 z-20 bg-cyan-700 text-white px-3 sm:px-4 py-1.5 rounded-lg shadow-md text-xs font-semibold flex flex-wrap items-center justify-center gap-2 sm:gap-3 max-w-[95%]"
+          >
+            <span>
+              {draftRulerFrom
+                ? `尺規測量（第 2 步）：已選「${draftRulerFrom.label}」，再點選另一物體或牆面`
+                : '尺規測量（第 1 步）：請點選物體的某一邊（或牆面）'}
+              {hoverRulerPick ? ` · 目標：${hoverRulerPick.label}` : ''}
+            </span>
+            {draftRulerFrom && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDraftRulerFrom(null);
+                  setHoverRulerPick(null);
+                }}
+                className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-white text-[11px] whitespace-nowrap"
+              >
+                重選起點
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onSetRulerMode?.(false)}
+              className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-white text-[11px] whitespace-nowrap"
+            >
+              取消 (Esc)
+            </button>
+          </div>
+        )}
 
         {/* Section Draw Mode Top Prompt Banner */}
         {sectionDrawMode && (
@@ -5232,12 +5603,70 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                 );
               }
 
+              const selectedRuler = selectedRulerId
+                ? solvedRulers.find((sr) => sr.id === selectedRulerId)
+                : null;
+              if (selectedRuler) {
+                return (
+                  <div
+                    data-testid="selected-ruler-hud"
+                    className="flex flex-wrap items-center gap-1.5 bg-white/95 border border-cyan-200 rounded-lg px-2.5 py-1.5 shadow-sm"
+                  >
+                    <span className="text-xs font-semibold text-cyan-800">
+                      尺規：{selectedRuler.fromLabel} ↔ {selectedRuler.toLabel}
+                    </span>
+                    <span className="text-xs font-mono tabular-nums font-bold text-cyan-950 bg-cyan-50 px-2 py-0.5 rounded border border-cyan-200">
+                      {formatDimension(selectedRuler.distanceCm, project.unit)}
+                    </span>
+                    {!readOnly && onDeleteRuler && (
+                      <button
+                        type="button"
+                        data-testid="delete-ruler-btn"
+                        onClick={() => onDeleteRuler(selectedRuler.id)}
+                        className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium bg-red-50 text-red-600 hover:bg-red-100 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>刪除尺規</span>
+                      </button>
+                    )}
+                    {!readOnly && onClearRulers && solvedRulers.length > 1 && (
+                      <button
+                        type="button"
+                        data-testid="clear-rulers-btn"
+                        onClick={onClearRulers}
+                        className="px-2 py-1 rounded text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        清除全部 ({solvedRulers.length})
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
               return null;
             })()}
           </div>
 
           {/* Bottom-Right Subtle Blueprint Canvas Controls */}
           <div className="pointer-events-auto ml-auto max-w-full overflow-x-auto flex items-center gap-1 sm:gap-1.5 bg-white/95 border border-slate-200 rounded-lg p-1 shadow-sm">
+            {!readOnly && onSetRulerMode && (
+              <button
+                type="button"
+                data-testid="toggle-ruler-mode-btn"
+                onClick={() => onSetRulerMode(!rulerMode)}
+                aria-pressed={rulerMode}
+                aria-label="動態尺規測量兩個物體或牆面的即時距離"
+                title="點選物體的一邊與另一物體或牆面，移動物體時即時計算距離"
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  rulerMode
+                    ? 'bg-cyan-700 text-white'
+                    : 'bg-cyan-50 text-cyan-800 hover:bg-cyan-100'
+                }`}
+              >
+                <PencilRuler className="w-3.5 h-3.5" />
+                <span>尺規</span>
+              </button>
+            )}
             {!readOnly && onSetPartitionDrawMode && (
               <button
                 type="button"
