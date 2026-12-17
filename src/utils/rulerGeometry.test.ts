@@ -119,7 +119,7 @@ test('ruler updates distance live when element moves and rotates relative to wal
   };
 
   let solved = solveFloorplan(project);
-  let placements = solveAllElements(project, solved);
+  let placements = resolveElementPlacements(project.elements, solved);
 
   let mWall = resolveRulerMeasurement(rulerToWall, solved, placements, project.wallThicknessCm);
   assert.ok(mWall);
@@ -142,7 +142,7 @@ test('ruler updates distance live when element moves and rotates relative to wal
     ),
   };
   solved = solveFloorplan(movedProject);
-  placements = solveAllElements(movedProject, solved);
+  placements = resolveElementPlacements(movedProject.elements, solved);
 
   mWall = resolveRulerMeasurement(rulerToWall, solved, placements, movedProject.wallThicknessCm);
   mElem = resolveRulerMeasurement(rulerToElement, solved, placements, movedProject.wallThicknessCm);
@@ -160,7 +160,7 @@ test('ruler updates distance live when element moves and rotates relative to wal
     }),
   };
   solved = solveFloorplan(swappedProject);
-  placements = solveAllElements(swappedProject, solved);
+  placements = resolveElementPlacements(swappedProject.elements, solved);
   mWhole = resolveRulerMeasurement(rulerToWholeElement, solved, placements, swappedProject.wallThicknessCm);
   assert.equal(mWhole?.distanceCm, 200); // bed right (300) to cab right (100)
   assert.equal(mWhole?.resolvedToSide, 'right');
@@ -174,7 +174,7 @@ test('ruler updates distance live when element moves and rotates relative to wal
     ),
   };
   solved = solveFloorplan(rotatedProject);
-  placements = solveAllElements(rotatedProject, solved);
+  placements = resolveElementPlacements(rotatedProject.elements, solved);
   const bedPl = placements.find((p) => p.element.id === 'bed-1')!;
   const rightSeg = getElementSideSegment(bedPl, 'right', rotatedProject.wallThicknessCm);
   assert.ok(Math.abs(rightSeg.a.y - 150) < 0.1);

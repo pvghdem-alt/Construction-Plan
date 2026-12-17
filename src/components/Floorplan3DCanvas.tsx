@@ -41,6 +41,7 @@ import {
   buildFirstPersonColliders,
   computeFirstPersonSpawn,
   DEFAULT_FP_TURN_SPEED_RAD_S,
+  DEFAULT_FP_WALK_SPEED_CM_S,
   findNearestSpaceInteractable,
   getForward2DFromYaw,
   resolveCircleColliders,
@@ -48,6 +49,7 @@ import {
   type SpaceInteractableTarget,
   type WallColliderRect,
 } from '../utils/firstPersonNavigation';
+import { computeVirtualJoystickState } from '../utils/touchGestures';
 
 export interface Floorplan3DHandle {
   capturePngDataUrl: () => string | null;
@@ -78,6 +80,8 @@ const FP_MOVEMENT_KEYS = new Set([
   'KeyQ',
   'KeyE',
 ]);
+
+const JOYSTICK_MAX_RADIUS_PX = 34;
 
 export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3DCanvasProps>(
   function Floorplan3DCanvas(
@@ -151,6 +155,18 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
     const interactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const collidersRef = useRef<WallColliderRect[]>([]);
     const keysHeldRef = useRef<Set<string>>(new Set());
+    const joystickPadRef = useRef<HTMLDivElement | null>(null);
+    const joystickPointerIdRef = useRef<number | null>(null);
+    const joystickAxisRef = useRef<{
+      forwardInput: number;
+      rightInput: number;
+      magnitude: number;
+    }>({ forwardInput: 0, rightInput: 0, magnitude: 0 });
+    const [joystickKnob, setJoystickKnob] = useState<{
+      x: number;
+      y: number;
+      active: boolean;
+    }>({ x: 0, y: 0, active: false });
     const fpStateRef = useRef({
       active: false,
       xCm: 0,
@@ -449,6 +465,9 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
         const nextPreset: CameraPreset = preset === 'reset' ? 'iso' : preset;
         fpStateRef.current.active = false;
         keysHeldRef.current.clear();
+        joystickPointerIdRef.current = null;
+        joystickAxisRef.current = { forwardInput: 0, rightInput: 0, magnitude: 0 };
+        setJoystickKnob({ x: 0, y: 0, active: false });
         activePresetRef.current = nextPreset;
         setActivePreset(nextPreset);
         setNearestInteractable(null);
@@ -635,6 +654,7 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
       const raycaster = new THREE.Raycaster();
       const pointerNdc = new THREE.Vector2();
       let fpDragging = false;
+      let activeCanvasPointerId: number | null = null;
       let lastPtrX = 0;
       let lastPtrY = 0;
       let downPtrX = 0;
@@ -654,7 +674,9 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
       };
 
       const onPointerDown = (e: PointerEvent) => {
-        if (e.button !== 0) return;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if (activeCanvasPointerId !== null) return;
+        activeCanvasPointerId = e.pointerId;
         pointerDownOnCanvas = true;
         downPtrX = e.clientX;
         downPtrY = e.clientY;
@@ -666,14 +688,17 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
       };
       const onPointerMove = (e: PointerEvent) => {
         if (fpDragging && fpStateRef.current.active) {
+          if (e.pointerId !== activeCanvasPointerId) return;
           const dx = e.clientX - lastPtrX;
           const dy = e.clientY - lastPtrY;
           lastPtrX = e.clientX;
           lastPtrY = e.clientY;
-          fpStateRef.current.yawRad -= dx * 0.0045;
+          const yawSens = e.pointerType === 'touch' ? 0.0058 : 0.0045;
+          const pitchSens = e.pointerType === 'touch' ? 0.0045 : 0.004;
+          fpStateRef.current.yawRad -= dx * yawSens;
           fpStateRef.current.pitchRad = Math.max(
             -1.22,
-            Math.min(1.22, fpStateRef.current.pitchRad - dy * 0.004)
+            Math.min(1.22, fpStateRef.current.pitchRad - dy * pitchSens)
           );
           camera.rotation.order = 'YXZ';
           camera.rotation.set(fpStateRef.current.pitchRad, fpStateRef.current.yawRad, 0, 'YXZ');
@@ -688,14 +713,16 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
         }
       };
       const onPointerUp = (e: PointerEvent) => {
+        if (e.pointerId !== activeCanvasPointerId) return;
+        activeCanvasPointerId = null;
         const wasFpDragging = fpDragging;
         fpDragging = false;
         const wasCanvasDown = pointerDownOnCanvas;
         pointerDownOnCanvas = false;
-        if (!wasCanvasDown || e.button !== 0) return;
+        if (!wasCanvasDown || (e.pointerType === 'mouse' && e.button !== 0)) return;
 
         const travel = Math.hypot(e.clientX - downPtrX, e.clientY - downPtrY);
-        if (travel >= 5) return;
+        if (travel >= 8) return;
         if (wasFpDragging && e.target !== renderer.domElement) return;
 
         const hit = pickInteractableAtClient(e.clientX, e.clientY);
@@ -714,10 +741,17 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
           toggleNearestInteractable(spaceElId);
         }
       };
+      const onPointerCancel = (e: PointerEvent) => {
+        if (e.pointerId !== activeCanvasPointerId) return;
+        activeCanvasPointerId = null;
+        fpDragging = false;
+        pointerDownOnCanvas = false;
+      };
 
       renderer.domElement.addEventListener('pointerdown', onPointerDown);
       window.addEventListener('pointermove', onPointerMove);
       window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerCancel);
 
       const onContextLost = (e: Event) => {
         e.preventDefault();
@@ -774,19 +808,26 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
 
           if (fpStateRef.current.active) {
             const keys = keysHeldRef.current;
-            const fwdIn =
+            const keyFwd =
               (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) -
               (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
             const turnIn =
               (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) -
               (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
-            const rightIn = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0);
+            const keyRight = (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0);
+            const joy = joystickAxisRef.current;
+            const hasKeyMove = keyFwd !== 0 || keyRight !== 0;
+            const fwdIn = keyFwd !== 0 ? keyFwd : joy.forwardInput;
+            const rightIn = keyRight !== 0 ? keyRight : joy.rightInput;
+            const walkSpeedCmS = hasKeyMove
+              ? DEFAULT_FP_WALK_SPEED_CM_S
+              : DEFAULT_FP_WALK_SPEED_CM_S * Math.max(0.25, Math.min(1, joy.magnitude));
 
             if (turnIn !== 0) {
               fpStateRef.current.yawRad += turnIn * DEFAULT_FP_TURN_SPEED_RAD_S * fpDt;
               renderDirty = true;
             }
-            if (fwdIn !== 0 || rightIn !== 0) {
+            if (Math.hypot(fwdIn, rightIn) > 1e-4) {
               const nextPos = stepFirstPersonMovement({
                 xCm: fpStateRef.current.xCm,
                 yCm: fpStateRef.current.yCm,
@@ -794,6 +835,7 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
                 forwardInput: fwdIn,
                 rightInput: rightIn,
                 dtSec: fpDt,
+                speedCmPerSec: walkSpeedCmS,
                 colliders: collidersRef.current,
               });
               fpStateRef.current.xCm = nextPos.x;
@@ -814,7 +856,7 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
               'YXZ'
             );
 
-            if (fwdIn !== 0 || rightIn !== 0 || turnIn !== 0) {
+            if (Math.hypot(fwdIn, rightIn) > 1e-4 || turnIn !== 0) {
               syncFpDomAttributes();
               refreshNearestInteractable();
             }
@@ -944,6 +986,7 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
         renderer.domElement.removeEventListener('pointerdown', onPointerDown);
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerCancel);
         renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
         renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
 
@@ -1006,15 +1049,54 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
 
       const onWindowBlur = () => {
         keysHeldRef.current.clear();
+        joystickPointerIdRef.current = null;
+        joystickAxisRef.current = { forwardInput: 0, rightInput: 0, magnitude: 0 };
+        setJoystickKnob({ x: 0, y: 0, active: false });
+      };
+
+      const onWinJoyMove = (ev: PointerEvent) => {
+        if (joystickPointerIdRef.current !== ev.pointerId) return;
+        const pad = joystickPadRef.current;
+        if (!pad) return;
+        const rect = pad.getBoundingClientRect();
+        const center = {
+          x: rect.left + rect.width * 0.5,
+          y: rect.top + rect.height * 0.5,
+        };
+        const res = computeVirtualJoystickState({
+          centerClient: center,
+          pointerClient: { x: ev.clientX, y: ev.clientY },
+          maxRadiusPx: JOYSTICK_MAX_RADIUS_PX,
+        });
+        joystickAxisRef.current = {
+          forwardInput: res.forwardInput,
+          rightInput: res.rightInput,
+          magnitude: res.magnitude,
+        };
+        setJoystickKnob({ x: res.knobOffsetX, y: res.knobOffsetY, active: true });
+        requestRenderRef.current();
+      };
+
+      const onWinJoyEnd = (ev: PointerEvent) => {
+        if (joystickPointerIdRef.current !== ev.pointerId) return;
+        joystickPointerIdRef.current = null;
+        joystickAxisRef.current = { forwardInput: 0, rightInput: 0, magnitude: 0 };
+        setJoystickKnob({ x: 0, y: 0, active: false });
       };
 
       window.addEventListener('keydown', onKeyDown);
       window.addEventListener('keyup', onKeyUp);
       window.addEventListener('blur', onWindowBlur);
+      window.addEventListener('pointermove', onWinJoyMove);
+      window.addEventListener('pointerup', onWinJoyEnd);
+      window.addEventListener('pointercancel', onWinJoyEnd);
       return () => {
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('keyup', onKeyUp);
         window.removeEventListener('blur', onWindowBlur);
+        window.removeEventListener('pointermove', onWinJoyMove);
+        window.removeEventListener('pointerup', onWinJoyEnd);
+        window.removeEventListener('pointercancel', onWinJoyEnd);
       };
     }, [toggleNearestInteractable]);
 
@@ -1158,7 +1240,7 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
               <span className="hidden sm:inline">
                 W/S 前後移動 · A/D 左右旋轉 · 點擊櫃門/抽屜或按空白鍵開關
               </span>
-              <span className="sm:hidden">拖曳轉向 · 點擊櫃門或按按鈕開關</span>
+              <span className="sm:hidden">左下搖桿行走 · 拖曳轉向 · 點擊門櫃開關</span>
             </>
           ) : (
             <>
@@ -1181,6 +1263,129 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
           </div>
         )}
 
+        {activePreset === 'firstPerson' && (
+          <div
+            className={`absolute left-3 sm:left-5 z-20 flex flex-col items-center gap-1 select-none touch-none ${
+              dockCollapsed ? 'bottom-12 xl:bottom-5' : 'bottom-[136px] xl:bottom-5'
+            }`}
+          >
+            <div
+              ref={joystickPadRef}
+              data-testid="fp-mobile-joystick"
+              data-joystick-active={joystickKnob.active ? 'true' : 'false'}
+              role="application"
+              aria-label="第一人稱行走虛擬搖桿"
+              onPointerDown={(e) => {
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                e.stopPropagation();
+                joystickPointerIdRef.current = e.pointerId;
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // ignore synthetic pointer capture errors
+                }
+                const rect = e.currentTarget.getBoundingClientRect();
+                const center = {
+                  x: rect.left + rect.width * 0.5,
+                  y: rect.top + rect.height * 0.5,
+                };
+                const res = computeVirtualJoystickState({
+                  centerClient: center,
+                  pointerClient: { x: e.clientX, y: e.clientY },
+                  maxRadiusPx: JOYSTICK_MAX_RADIUS_PX,
+                });
+                joystickAxisRef.current = {
+                  forwardInput: res.forwardInput,
+                  rightInput: res.rightInput,
+                  magnitude: res.magnitude,
+                };
+                setJoystickKnob({ x: res.knobOffsetX, y: res.knobOffsetY, active: true });
+                requestRenderRef.current();
+              }}
+              onPointerMove={(e) => {
+                if (joystickPointerIdRef.current !== e.pointerId) return;
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                const center = {
+                  x: rect.left + rect.width * 0.5,
+                  y: rect.top + rect.height * 0.5,
+                };
+                const res = computeVirtualJoystickState({
+                  centerClient: center,
+                  pointerClient: { x: e.clientX, y: e.clientY },
+                  maxRadiusPx: JOYSTICK_MAX_RADIUS_PX,
+                });
+                joystickAxisRef.current = {
+                  forwardInput: res.forwardInput,
+                  rightInput: res.rightInput,
+                  magnitude: res.magnitude,
+                };
+                setJoystickKnob({ x: res.knobOffsetX, y: res.knobOffsetY, active: true });
+                requestRenderRef.current();
+              }}
+              onPointerUp={(e) => {
+                if (joystickPointerIdRef.current !== e.pointerId) return;
+                e.stopPropagation();
+                joystickPointerIdRef.current = null;
+                joystickAxisRef.current = { forwardInput: 0, rightInput: 0, magnitude: 0 };
+                setJoystickKnob({ x: 0, y: 0, active: false });
+              }}
+              onPointerCancel={(e) => {
+                if (joystickPointerIdRef.current !== e.pointerId) return;
+                e.stopPropagation();
+                joystickPointerIdRef.current = null;
+                joystickAxisRef.current = { forwardInput: 0, rightInput: 0, magnitude: 0 };
+                setJoystickKnob({ x: 0, y: 0, active: false });
+              }}
+              className={`relative w-24 h-24 rounded-full border shadow-lg backdrop-blur-sm flex items-center justify-center touch-none select-none transition-colors ${
+                joystickKnob.active
+                  ? 'bg-slate-900/65 border-blue-300/80'
+                  : 'bg-slate-900/45 border-white/40 hover:bg-slate-900/55'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1.5 text-[9px] font-semibold text-white/75"
+              >
+                前
+              </span>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-1.5 text-[9px] font-semibold text-white/75"
+              >
+                後
+              </span>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-2 text-[9px] font-semibold text-white/75"
+              >
+                左
+              </span>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2 text-[9px] font-semibold text-white/75"
+              >
+                右
+              </span>
+              <div
+                aria-hidden="true"
+                data-testid="fp-mobile-joystick-knob"
+                style={{
+                  transform: `translate3d(${joystickKnob.x}px, ${joystickKnob.y}px, 0)`,
+                }}
+                className={`pointer-events-none w-10 h-10 rounded-full border shadow-md transition-colors ${
+                  joystickKnob.active
+                    ? 'bg-blue-500 border-white'
+                    : 'bg-white/95 border-slate-300'
+                }`}
+              />
+            </div>
+            <span className="pointer-events-none bg-white/90 border border-slate-200 rounded-md px-2 py-0.5 text-[10px] font-medium text-slate-700 shadow-xs">
+              拖曳行走
+            </span>
+          </div>
+        )}
+
         <div
           className="absolute bottom-2 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center w-[calc(100%-16px)] sm:w-auto sm:max-w-[96vw]"
           style={{ transition: 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)' }}
@@ -1190,11 +1395,14 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
               type="button"
               data-testid="fp-interact-btn"
               onClick={() => toggleNearestInteractable(nearestInteractable.id)}
-              className="mb-2 flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white border border-slate-700 shadow-lg hover:bg-slate-800 transition-colors whitespace-nowrap max-w-full truncate"
+              className="mb-2 self-end sm:self-center flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white border border-slate-700 shadow-lg hover:bg-slate-800 transition-colors whitespace-nowrap max-w-[calc(100%-108px)] sm:max-w-full truncate"
             >
               <DoorOpen className="w-4 h-4 text-amber-300 shrink-0" />
-              <span className="truncate">
+              <span className="hidden sm:inline truncate">
                 [空白鍵] {isNearestOpen ? '關閉' : '開啟'}「{nearestInteractable.name}」
+              </span>
+              <span className="sm:hidden truncate">
+                {isNearestOpen ? '關閉' : '開啟'}「{nearestInteractable.name}」
               </span>
             </button>
           )}

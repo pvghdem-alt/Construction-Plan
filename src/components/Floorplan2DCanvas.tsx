@@ -71,6 +71,7 @@ import {
   type PickedRulerTarget,
   type Segment2D,
 } from '../utils/rulerGeometry';
+import { computePinchZoomTransform } from '../utils/touchGestures';
 
 export interface Floorplan2DHandle {
   exportSvg: () => void;
@@ -256,6 +257,18 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
     const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
     const panMovedRef = useRef(false);
     const suppressNextSvgClickRef = useRef(false);
+    const activePointersRef = useRef<Map<number, Point2D>>(new Map());
+    const pinchStateRef = useRef<{
+      startZoom: number;
+      startPan: Point2D;
+      startPoints: [Point2D, Point2D];
+      moved: boolean;
+    } | null>(null);
+    const suppressPointerUntilAllUpRef = useRef(false);
+    const zoomRef = useRef(zoom);
+    const panRef = useRef(pan);
+    zoomRef.current = zoom;
+    panRef.current = pan;
     const draggingElRef = useRef<{
       id: string;
       startClientX: number;
@@ -584,9 +597,61 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       setZoom((prev) => Math.min(6, Math.max(0.35, prev * factor)));
     }, []);
 
+    const cancelSinglePointerActions = useCallback(() => {
+      const hadEl = Boolean(
+        draggingElRef.current ||
+          rotatingElRef.current ||
+          draggingSectionEndpointRef.current ||
+          draggingPartitionBodyRef.current ||
+          draggingPartitionEndpointRef.current ||
+          draggingCrosshairRef.current
+      );
+      if (hadEl) {
+        onEndElementInteraction?.();
+      }
+      setDraftPartition(null);
+      setDraftSection(null);
+      setIsDragging(false);
+      setSnapGuides([]);
+      dragStartRef.current = null;
+      panMovedRef.current = false;
+      draggingElRef.current = null;
+      rotatingElRef.current = null;
+      draggingSectionEndpointRef.current = null;
+      draggingPartitionBodyRef.current = null;
+      draggingPartitionEndpointRef.current = null;
+      draggingCrosshairRef.current = null;
+    }, [onEndElementInteraction]);
+
+    const releaseTrackedPointer = useCallback((pointerId: number) => {
+      if (!activePointersRef.current.has(pointerId)) return;
+      activePointersRef.current.delete(pointerId);
+      if (activePointersRef.current.size < 2) {
+        pinchStateRef.current = null;
+      }
+      if (activePointersRef.current.size === 0 && suppressPointerUntilAllUpRef.current) {
+        suppressPointerUntilAllUpRef.current = false;
+        suppressNextSvgClickRef.current = true;
+        requestAnimationFrame(() => {
+          suppressNextSvgClickRef.current = false;
+        });
+      }
+    }, []);
+
+    useEffect(() => {
+      const onWinPointerUp = (ev: PointerEvent) => releaseTrackedPointer(ev.pointerId);
+      window.addEventListener('pointerup', onWinPointerUp);
+      window.addEventListener('pointercancel', onWinPointerUp);
+      return () => {
+        window.removeEventListener('pointerup', onWinPointerUp);
+        window.removeEventListener('pointercancel', onWinPointerUp);
+      };
+    }, [releaseTrackedPointer]);
+
     const handlePointerDown = useCallback(
       (e: React.PointerEvent<SVGSVGElement>) => {
         if (e.button !== 0) return;
+        if (suppressPointerUntilAllUpRef.current || activePointersRef.current.size >= 2) return;
         const target = e.target as HTMLElement;
         if (!readOnly && partitionDrawMode && onCreateInteriorWall) {
           const wp = clientToWorldCm(e.clientX, e.clientY);
@@ -645,6 +710,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
 
     const handlePointerMove = useCallback(
       (e: React.PointerEvent<SVGSVGElement>) => {
+        if (suppressPointerUntilAllUpRef.current || activePointersRef.current.size >= 2) return;
         if (draftPartition) {
           const wp = clientToWorldCm(e.clientX, e.clientY);
           if (wp) {
@@ -1146,6 +1212,8 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
         ref={containerRef}
         className="relative w-full h-full bg-white overflow-hidden select-none"
         data-testid="floorplan-2d-viewport"
+        data-zoom={zoom.toFixed(2)}
+        data-pan={`${Math.round(pan.x)},${Math.round(pan.y)}`}
       >
         <svg
           ref={svgRef}
@@ -1160,13 +1228,67 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
           preserveAspectRatio="xMidYMid meet"
           onWheel={handleWheel}
           onPointerDownCapture={(e) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            if (activePointersRef.current.size >= 2) {
+              cancelSinglePointerActions();
+              suppressPointerUntilAllUpRef.current = true;
+              suppressNextSvgClickRef.current = true;
+              const pts = Array.from(activePointersRef.current.values());
+              pinchStateRef.current = {
+                startZoom: zoomRef.current,
+                startPan: { ...panRef.current },
+                startPoints: [pts[0], pts[1]],
+                moved: false,
+              };
+              e.stopPropagation();
+              return;
+            }
+            if (suppressPointerUntilAllUpRef.current) {
+              e.stopPropagation();
+              return;
+            }
             if (!readOnly && rulerMode && e.button === 0) {
               e.stopPropagation();
             }
           }}
+          onPointerMoveCapture={(e) => {
+            if (activePointersRef.current.has(e.pointerId)) {
+              activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            }
+            if (activePointersRef.current.size >= 2 && pinchStateRef.current) {
+              const pts = Array.from(activePointersRef.current.values());
+              const rect = svgRef.current?.getBoundingClientRect();
+              if (rect && rect.width > 0 && rect.height > 0) {
+                const next = computePinchZoomTransform({
+                  startZoom: pinchStateRef.current.startZoom,
+                  startPan: pinchStateRef.current.startPan,
+                  startPoints: pinchStateRef.current.startPoints,
+                  currentPoints: [pts[0], pts[1]],
+                  viewportRect: rect,
+                  baseViewWidthCm: viewMetrics.baseW,
+                  baseViewHeightCm: viewMetrics.baseH,
+                });
+                pinchStateRef.current.moved = true;
+                setZoom(next.zoom);
+                setPan(next.pan);
+              }
+              e.stopPropagation();
+            }
+          }}
+          onPointerUpCapture={(e) => {
+            releaseTrackedPointer(e.pointerId);
+          }}
+          onPointerCancelCapture={(e) => {
+            releaseTrackedPointer(e.pointerId);
+          }}
           onClickCapture={(e) => {
             if (readOnly || !rulerMode) return;
             e.stopPropagation();
+            if (suppressNextSvgClickRef.current || suppressPointerUntilAllUpRef.current) {
+              suppressNextSvgClickRef.current = false;
+              return;
+            }
             const wp = clientToWorldCm(e.clientX, e.clientY);
             if (!wp) return;
             const picked = pickRulerAnchorAtPoint(
@@ -5783,8 +5905,9 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
         {/* Top-Left Proportional Scale Info (never overlaps bottom-right zoom toolbar) */}
         <div className="absolute top-3 left-3 pointer-events-none bg-white/95 border border-slate-200 rounded-md px-2.5 py-1 text-xs text-slate-600 flex items-center gap-2 shadow-xs">
           <span className="font-medium text-slate-800">等比例 1:1</span>
-          <span aria-hidden="true" className="hidden sm:inline">·</span>
+          <span aria-hidden="true">·</span>
           <span className="hidden sm:inline font-mono tabular-nums">拖曳平移 / 滾輪縮放 / Ctrl+C 複製</span>
+          <span className="sm:hidden">單指平移 / 雙指縮放</span>
         </div>
       </div>
     );
