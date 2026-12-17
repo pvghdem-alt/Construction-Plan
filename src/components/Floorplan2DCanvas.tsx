@@ -1063,7 +1063,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
       >
         <svg
           ref={svgRef}
-          className={`w-full h-full ${
+          className={`w-full h-full touch-none ${
             sectionDrawMode || partitionDrawMode
               ? 'cursor-crosshair'
               : isDragging
@@ -4813,12 +4813,12 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
 
         {/* Section Draw Mode Top Prompt Banner */}
         {sectionDrawMode && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-rose-600 text-white px-4 py-1.5 rounded-lg shadow-md text-xs font-semibold flex items-center gap-3 whitespace-nowrap">
+          <div className="absolute top-2.5 sm:top-3 left-1/2 -translate-x-1/2 z-20 bg-rose-600 text-white px-3 sm:px-4 py-1.5 rounded-lg shadow-md text-xs font-semibold flex flex-wrap items-center justify-center gap-2 sm:gap-3 max-w-[94%]">
             <span>剖面線繪製模式：在平面圖按住左鍵拖曳切出剖面線</span>
             <button
               type="button"
               onClick={() => onSetSectionDrawMode?.(false)}
-              className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-white text-[11px]"
+              className="px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-white text-[11px] whitespace-nowrap"
             >
               取消 (Esc)
             </button>
@@ -4827,11 +4827,11 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
 
         {/* Partition Wall Draw Mode Top Prompt Banner */}
         {partitionDrawMode && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 bg-slate-900 text-white px-3.5 py-1.5 rounded-lg shadow-md text-xs font-semibold flex flex-wrap items-center gap-2 max-w-[95%]">
-            <span className="whitespace-nowrap">
+          <div className="absolute top-2.5 sm:top-3 left-1/2 -translate-x-1/2 z-20 bg-slate-900 text-white px-3 sm:px-3.5 py-1.5 rounded-lg shadow-md text-xs font-semibold flex flex-wrap items-center gap-2 max-w-[95%]">
+            <span>
               畫隔間牆：點選牆面或空白處拖曳拉出（自動磁吸貼牆）
             </span>
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1">
               {[
                 { label: '矮牆 90', h: 90 },
                 { label: '矮牆 110', h: 110 },
@@ -4866,7 +4866,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
         )}
 
         {/* Bottom HUD Row: Non-overlapping Selected Controls (left) + Canvas Controls (right) */}
-        <div className="pointer-events-none absolute bottom-3 inset-x-3 z-10 flex flex-wrap-reverse items-end justify-between gap-2">
+        <div className="pointer-events-none absolute bottom-2 sm:bottom-3 inset-x-2 sm:inset-x-3 z-10 flex flex-wrap-reverse items-end justify-between gap-1.5 sm:gap-2">
           <div className="pointer-events-auto min-w-0 max-w-full">
             {(() => {
               const selectedPl = selectedElementId
@@ -5237,7 +5237,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
           </div>
 
           {/* Bottom-Right Subtle Blueprint Canvas Controls */}
-          <div className="pointer-events-auto ml-auto shrink-0 flex items-center gap-1.5 bg-white/95 border border-slate-200 rounded-lg p-1 shadow-sm">
+          <div className="pointer-events-auto ml-auto max-w-full overflow-x-auto flex items-center gap-1 sm:gap-1.5 bg-white/95 border border-slate-200 rounded-lg p-1 shadow-sm">
             {!readOnly && onSetPartitionDrawMode && (
               <button
                 type="button"
@@ -5246,7 +5246,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                 aria-pressed={partitionDrawMode}
                 aria-label="在平面圖直接繪製隔間牆"
                 title="直接在平面圖拖曳畫出隔間牆或矮隔間牆"
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   partitionDrawMode
                     ? 'bg-indigo-600 text-white'
                     : 'bg-indigo-50 text-indigo-700 hover:bg-indigo-100'
@@ -5263,7 +5263,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                 aria-pressed={sectionDrawMode}
                 aria-label="在平面圖繪製剖面線"
                 title="繪製剖面線並生成立面圖"
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   sectionDrawMode
                     ? 'bg-rose-600 text-white'
                     : 'bg-rose-50 text-rose-700 hover:bg-rose-100'
@@ -5280,7 +5280,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
                 aria-pressed={effectiveSnapEnabled}
                 aria-label="切換移動元件磁吸貼齊功能"
                 title="拖曳元件時自動貼齊牆面與其他設備（拖曳時按住 Shift 可暫時取消）"
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   effectiveSnapEnabled
                     ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -5295,7 +5295,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               onClick={() => setShowGrid((v) => !v)}
               aria-label="切換背景格線"
               title="切換格線"
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 showGrid
                   ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -5309,7 +5309,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               onClick={() => setShowDimensions((v) => !v)}
               aria-label="切換尺寸標註"
               title="切換尺寸標註"
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 showDimensions
                   ? 'bg-slate-900 text-white'
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -5327,7 +5327,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
             >
               <ZoomOut className="w-4 h-4" />
             </button>
-            <span className="text-xs font-mono tabular-nums text-slate-600 min-w-[44px] text-center">
+            <span className="text-xs font-mono tabular-nums text-slate-600 min-w-[40px] sm:min-w-[44px] text-center">
               {Math.round(zoom * 100)}%
             </span>
             <button
@@ -5343,7 +5343,7 @@ export const Floorplan2DCanvas = React.forwardRef<Floorplan2DHandle, Floorplan2D
               onClick={fitToView}
               aria-label="重設視窗縮放"
               title="適應視窗"
-              className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+              className="flex items-center gap-1 px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-md text-xs font-medium text-slate-700 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
             >
               <Maximize2 className="w-3.5 h-3.5" />
               <span>置中</span>

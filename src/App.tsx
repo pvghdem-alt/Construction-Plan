@@ -19,6 +19,8 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Sparkles,
+  MoreHorizontal,
+  X,
 } from 'lucide-react';
 import {
   createUserWithEmailAndPassword,
@@ -222,6 +224,7 @@ export default function App() {
 
   const [viewMode, setViewMode] = useState<ViewMode>('2d');
   const [mobilePanel, setMobilePanel] = useState<'editor' | 'canvas'>('canvas');
+  const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState<boolean>(false);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
@@ -1485,26 +1488,38 @@ export default function App() {
     await runAnalysisRequest({ useSamplePdf: true, fileName: '範例手寫平面圖.pdf' });
   }, [runAnalysisRequest]);
 
+  useEffect(() => {
+    if (!mobileActionsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileActionsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileActionsOpen]);
+
   return (
     <ErrorBoundary>
       <div
-        className="h-screen w-full flex flex-col bg-slate-50 text-slate-900 overflow-hidden"
+        className="h-[100dvh] w-full flex flex-col bg-slate-50 text-slate-900 overflow-hidden"
         data-view-mode={viewMode}
         data-readonly={isReadOnly ? 'true' : 'false'}
       >
-        {/* Top Bar Contract: Single-row 3-zone header */}
-        <header className="h-14 shrink-0 bg-white border-b border-slate-200 px-4 lg:px-6 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <h1 className="text-base lg:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
+        {/* Top Bar Contract: Single-row responsive header */}
+        <header className="h-11 lg:h-14 shrink-0 bg-white border-b border-slate-200 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 lg:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
+            <h1 className="text-sm sm:text-base lg:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
               圖稿空間轉換器
             </h1>
             {isReadOnly && (
               <span
                 data-testid="readonly-badge"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-md text-[11px] sm:text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap shrink-0"
               >
                 <Lock className="w-3 h-3 text-amber-700" />
-                <span>唯讀檢視（僅供瀏覽）</span>
+                <span>唯讀檢視</span>
+                <span className="hidden sm:inline">（僅供瀏覽）</span>
               </span>
             )}
           </div>
@@ -1532,7 +1547,8 @@ export default function App() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Desktop Action Cluster */}
+          <div className="hidden lg:flex items-center gap-2 shrink-0">
             {!isReadOnly && (
               <>
                 <button
@@ -1578,7 +1594,7 @@ export default function App() {
               onClick={handleExportPdf}
               disabled={isExportingPdf}
               aria-label="匯出完整圖面 PDF"
-              title="輸出 2D 平面圖、3D 空間圖與所有剖面立面圖至單一 PDF"
+              title="輸出 2D 平面圖、多視角 3D、剖面立面圖與剖面 3D 透視至單一 PDF"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
             >
               <FileDown className="w-3.5 h-3.5" />
@@ -1607,35 +1623,33 @@ export default function App() {
               <span>匯出 2D PNG</span>
             </button>
           </div>
-        </header>
 
-      {/* Mobile Panel Switcher (< lg) */}
-      <div className="lg:hidden shrink-0 bg-white border-b border-slate-200 px-3 py-1.5 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setMobilePanel('editor')}
-          className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-            mobilePanel === 'editor'
-              ? 'bg-slate-900 text-white'
-              : 'bg-slate-100 text-slate-700'
-          }`}
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5" />
-          <span>{isReadOnly ? '空間資訊總覽' : '草圖與參數編輯'}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setMobilePanel('canvas')}
-          className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-            mobilePanel === 'canvas'
-              ? 'bg-slate-900 text-white'
-              : 'bg-slate-100 text-slate-700'
-          }`}
-        >
-          <Eye className="w-3.5 h-3.5" />
-          <span>2D / 3D 畫布</span>
-        </button>
-      </div>
+          {/* Mobile / Tablet Compact Header Actions (< lg) */}
+          <div className="flex lg:hidden items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              disabled={isExportingPdf}
+              aria-label="匯出完整圖面 PDF"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              <FileDown className="w-3.5 h-3.5" />
+              <span>{isExportingPdf ? '匯出中...' : '匯出 PDF'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="mobile-actions-menu-btn"
+              aria-label="開啟分享、雲端與匯出功能選單"
+              aria-expanded={mobileActionsOpen}
+              onClick={() => setMobileActionsOpen(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" />
+              <span>功能</span>
+            </button>
+          </div>
+        </header>
 
       {/* Main Split Workspace */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
@@ -1703,8 +1717,8 @@ export default function App() {
           } lg:flex flex-1 min-w-0 min-h-0 flex-col bg-slate-100`}
         >
           {/* Workspace Mode, History, Wall Area & Export Toolbar */}
-          <div className="h-12 shrink-0 bg-white border-b border-slate-200 px-3 lg:px-4 flex items-center justify-between gap-2 overflow-x-auto">
-            <div className="flex items-center gap-2 min-w-0">
+          <div className="h-10 lg:h-12 shrink-0 bg-white border-b border-slate-200 px-2 sm:px-3 lg:px-4 flex items-center justify-between gap-2 overflow-x-auto">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
                 data-testid="toggle-left-sidebar-btn"
@@ -2129,6 +2143,193 @@ export default function App() {
           </div>
         </main>
       </div>
+
+      {/* Mobile Bottom Thumb Zone Switcher (< lg) */}
+      <nav
+        aria-label="手機工作區切換"
+        className="lg:hidden shrink-0 h-10 bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 py-1 grid grid-cols-2 gap-1.5 z-20"
+      >
+        <button
+          type="button"
+          data-testid="mobile-tab-editor"
+          aria-pressed={mobilePanel === 'editor'}
+          onClick={() => setMobilePanel('editor')}
+          className={`flex items-center justify-center gap-1.5 h-full px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            mobilePanel === 'editor'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+          }`}
+        >
+          <SlidersHorizontal className="w-3.5 h-3.5" />
+          <span>{isReadOnly ? '空間資訊總覽' : '草圖與參數編輯'}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="mobile-tab-canvas"
+          aria-pressed={mobilePanel === 'canvas'}
+          onClick={() => setMobilePanel('canvas')}
+          className={`flex items-center justify-center gap-1.5 h-full px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            mobilePanel === 'canvas'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+          }`}
+        >
+          <Eye className="w-3.5 h-3.5" />
+          <span>2D / 3D 畫布</span>
+        </button>
+      </nav>
+
+      {/* Mobile Bottom Action Sheet (< lg) */}
+      {mobileActionsOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end bg-slate-900/45 backdrop-blur-[1px]"
+          role="presentation"
+          onClick={() => setMobileActionsOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="專案功能與匯出選單"
+            data-testid="mobile-actions-sheet"
+            className="bg-white rounded-t-3xl border-t border-slate-200 shadow-2xl px-4 pt-2.5 pb-5 max-h-[85dvh] overflow-y-auto space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 rounded-full bg-slate-300 mx-auto" />
+            <div className="flex items-start justify-between gap-3 pb-2 border-b border-slate-100">
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900 truncate">
+                  {project.projectName}
+                </div>
+                <div className="text-xs text-slate-600 tabular-nums mt-0.5">
+                  地板 {solved.areaSqMeters.toFixed(2)} m² ({solved.areaPing.toFixed(2)} 坪) · 內牆淨面積{' '}
+                  {wallAreaSummary.totalNetAreaM2.toFixed(2)} m²
+                </div>
+                <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                  周長 {formatDimension(solved.perimeterCm, project.unit)} · 天高{' '}
+                  {formatDimension(project.ceilingHeightCm, project.unit)}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileActionsOpen(false)}
+                aria-label="關閉功能選單"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {!isReadOnly && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileActionsOpen(false);
+                      setShareModalOpen(true);
+                    }}
+                    className="flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 transition-colors"
+                  >
+                    <Share2 className="w-4 h-4 shrink-0" />
+                    <span>分享連結</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileActionsOpen(false);
+                      setCloudModalOpen(true);
+                    }}
+                    className="flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-200 hover:bg-blue-100 transition-colors"
+                  >
+                    <Cloud className="w-4 h-4 shrink-0" />
+                    <span>
+                      {user
+                        ? `雲端專案 (${cloudRecords.length + sharedWithMeRecords.length})`
+                        : '雲端儲存 / 讀取'}
+                    </span>
+                  </button>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileActionsOpen(false);
+                  setSketchupModalOpen(true);
+                }}
+                className="flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 transition-colors"
+              >
+                <Box className="w-4 h-4 shrink-0" />
+                <span>匯出 SketchUp</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isExportingPdf}
+                onClick={() => {
+                  setMobileActionsOpen(false);
+                  void handleExportPdf();
+                }}
+                className="flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 transition-colors"
+              >
+                <FileDown className="w-4 h-4 shrink-0" />
+                <span>{isExportingPdf ? '匯出中...' : '匯出完整 PDF'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileActionsOpen(false);
+                  setMobilePanel('canvas');
+                  if (
+                    viewMode === '3d' ||
+                    viewMode === 'elevation' ||
+                    viewMode === 'quote' ||
+                    viewMode === 'cabinet' ||
+                    viewMode === 'ai_component'
+                  ) {
+                    setViewMode('2d');
+                    setTimeout(() => canvas2DRef.current?.exportPng(), 80);
+                  } else {
+                    canvas2DRef.current?.exportPng();
+                  }
+                }}
+                className="flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900 text-white hover:bg-slate-800 transition-colors"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span>匯出 2D PNG</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileActionsOpen(false);
+                  setWallAreaModalOpen(true);
+                }}
+                className="flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-800 hover:bg-slate-200 transition-colors"
+              >
+                <Calculator className="w-4 h-4 shrink-0 text-blue-600" />
+                <span>牆面面積明細</span>
+              </button>
+
+              {(viewMode === '2d' || viewMode === 'split') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileActionsOpen(false);
+                    canvas2DRef.current?.exportSvg();
+                  }}
+                  className="col-span-2 flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 text-slate-800 hover:bg-slate-200 transition-colors"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>匯出 2D 向量 SVG</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {!isReadOnly && (
         <>

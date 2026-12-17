@@ -9,7 +9,8 @@ import {
   buildFloorplan2DSvgString,
 } from './drawingSvgExport';
 import { formatDimension } from './floorplanGeometry';
-import { renderOffscreen3DSnapshot } from './threeSceneBuilder';
+import { renderOffscreen3DViewsBatch } from './threeSceneBuilder';
+import { MULTI_ANGLE_3D_VIEWS, type MultiAngle3DPreset } from './threeSectionCamera';
 
 export interface PdfExportInput {
   project: FloorplanProject;
@@ -53,8 +54,8 @@ function loadImageFromDataUrl(dataUrl: string): Promise<HTMLImageElement> {
   });
 }
 
-function composeArchitecturalSheet(
-  img: HTMLImageElement,
+function drawSheetHeaderAndFrame(
+  ctx: CanvasRenderingContext2D,
   options: {
     projectName: string;
     sheetTitle: string;
@@ -63,13 +64,7 @@ function composeArchitecturalSheet(
     totalPages: number;
     metricsLine: string;
   }
-): string {
-  const canvas = document.createElement('canvas');
-  canvas.width = SHEET_W;
-  canvas.height = SHEET_H;
-  const ctx = canvas.getContext('2d')!;
-
-  // White background
+) {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, SHEET_W, SHEET_H);
 
@@ -117,11 +112,37 @@ function composeArchitecturalSheet(
   ctx.font = '500 22px "Noto Sans TC", monospace';
   ctx.fillText(options.metricsLine, SHEET_W - MARGIN - 34, MARGIN + 96);
 
+  // Bottom-right subtle date stamp
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '500 20px "Noto Sans TC", sans-serif';
+  const dateStr = new Date().toLocaleDateString('zh-TW');
+  ctx.fillText(`圖稿空間轉換器匯出 · ${dateStr}`, SHEET_W - MARGIN - 24, SHEET_H - MARGIN - 18);
+}
+
+function composeArchitecturalSheet(
+  img: HTMLImageElement,
+  options: {
+    projectName: string;
+    sheetTitle: string;
+    sheetSubtitle: string;
+    pageNumber: number;
+    totalPages: number;
+    metricsLine: string;
+  }
+): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = SHEET_W;
+  canvas.height = SHEET_H;
+  const ctx = canvas.getContext('2d')!;
+
+  drawSheetHeaderAndFrame(ctx, options);
+
   // Content viewport area (aspect-fit centered)
   const contentX = MARGIN + 24;
   const contentY = MARGIN + HEADER_H + 24;
   const contentW = SHEET_W - (MARGIN + 24) * 2;
-  const contentH = SHEET_H - MARGIN - 24 - contentY;
+  const contentH = SHEET_H - MARGIN - 38 - contentY;
 
   const imgW = img.naturalWidth || img.width || 1600;
   const imgH = img.naturalHeight || img.height || 1000;
@@ -133,19 +154,103 @@ function composeArchitecturalSheet(
 
   ctx.drawImage(img, drawX, drawY, drawW, drawH);
 
-  // Bottom-right subtle date stamp
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '500 20px "Noto Sans TC", sans-serif';
-  const dateStr = new Date().toLocaleDateString('zh-TW');
-  ctx.fillText(`圖稿空間轉換器匯出 · ${dateStr}`, SHEET_W - MARGIN - 24, SHEET_H - MARGIN - 18);
-
-  return canvas.toDataURL('image/png');
+  return canvas.toDataURL('image/jpeg', 0.92);
 }
 
-export async function exportFloorplanBundlePdf(
+function composeMultiAngle3DSheet(
+  panels: Array<{
+    img: HTMLImageElement;
+    title: string;
+    shortTag: string;
+  }>,
+  options: {
+    projectName: string;
+    sheetTitle: string;
+    sheetSubtitle: string;
+    pageNumber: number;
+    totalPages: number;
+    metricsLine: string;
+  }
+): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = SHEET_W;
+  canvas.height = SHEET_H;
+  const ctx = canvas.getContext('2d')!;
+
+  drawSheetHeaderAndFrame(ctx, options);
+
+  const contentX = MARGIN + 28;
+  const contentY = MARGIN + HEADER_H + 24;
+  const contentW = SHEET_W - (MARGIN + 28) * 2;
+  const contentH = SHEET_H - MARGIN - 42 - contentY;
+
+  const cols = 2;
+  const rows = 2;
+  const gapX = 28;
+  const gapY = 24;
+  const cellW = (contentW - gapX * (cols - 1)) / cols;
+  const cellH = (contentH - gapY * (rows - 1)) / rows;
+  const labelBarH = 48;
+
+  panels.slice(0, 4).forEach((panel, idx) => {
+    const col = idx % cols;
+    const row = Math.floor(idx / cols);
+    const x = contentX + col * (cellW + gapX);
+    const y = contentY + row * (cellH + gapY);
+
+    // Panel container background & frame
+    ctx.fillStyle = '#eff3f8';
+    ctx.fillRect(x, y, cellW, cellH);
+
+    // Header strip per 3D view
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(x, y, cellW, labelBarH);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y + labelBarH);
+    ctx.lineTo(x + cellW, y + labelBarH);
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#1d4ed8';
+    ctx.font = '700 22px "Noto Sans TC", monospace';
+    ctx.fillText(panel.shortTag, x + 18, y + labelBarH * 0.5);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '700 24px "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif';
+    ctx.fillText(panel.title, x + 84, y + labelBarH * 0.5);
+
+    const viewY = y + labelBarH + 4;
+    const viewH = cellH - labelBarH - 8;
+    const viewW = cellW - 8;
+    const imgW = panel.img.naturalWidth || panel.img.width || 1600;
+    const imgH = panel.img.naturalHeight || panel.img.height || 1080;
+    const scale = Math.min(viewW / imgW, viewH / imgH);
+    const drawW = imgW * scale;
+    const drawH = imgH * scale;
+    const drawX = x + 4 + (viewW - drawW) * 0.5;
+    const drawY = viewY + (viewH - drawH) * 0.5;
+    ctx.drawImage(panel.img, drawX, drawY, drawW, drawH);
+
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, cellW, cellH);
+  });
+
+  return canvas.toDataURL('image/jpeg', 0.92);
+}
+
+interface PendingPdfSheet {
+  sheetTitle: string;
+  sheetSubtitle: string;
+  render: (pageNumber: number, totalPages: number) => string;
+}
+
+export async function renderFloorplanPdfSheets(
   input: PdfExportInput
-): Promise<{ pageCount: number; fileName: string }> {
+): Promise<{ sheets: string[]; fileName: string }> {
   const {
     project,
     solved,
@@ -157,36 +262,19 @@ export async function exportFloorplanBundlePdf(
   } = input;
 
   const sectionLines = project.sectionLines ?? [];
-  const totalPages = 2 + sectionLines.length;
   const metricsLine = `地板 ${solved.areaSqMeters.toFixed(2)} m² (${solved.areaPing.toFixed(2)} 坪) · 周長 ${formatDimension(solved.perimeterCm, project.unit)} · 天花 ${formatDimension(project.ceilingHeightCm, project.unit)}`;
 
-  const pdf = new jsPDF({
-    orientation: 'landscape',
-    unit: 'mm',
-    format: 'a4',
-    compress: true,
-  });
+  // Allow React to paint the "匯出中..." loading state before WebGL batch capture
+  await new Promise<void>((resolve) => setTimeout(resolve, 16));
 
-  // Page 1: 2D Floorplan
-  const svg2D = buildFloorplan2DSvgString(project, solved, placements);
-  const img2D = await loadImageFromSvg(svg2D);
-  const sheet1 = composeArchitecturalSheet(img2D, {
-    projectName: project.projectName,
-    sheetTitle: '2D 等比例空間平面圖',
-    sheetSubtitle:
-      sectionLines.length > 0
-        ? `含 ${sectionLines.length} 道剖面線標示`
-        : '建築牆線、門窗與家具配置',
-    pageNumber: 1,
-    totalPages,
-    metricsLine,
-  });
-  pdf.addImage(sheet1, 'PNG', 0, 0, 297, 210);
+  const liveHero3D = captureLive3DPng?.() ?? null;
+  const presetsToRender: Array<{ preset: MultiAngle3DPreset; showDimensions?: boolean }> = [
+    ...(!liveHero3D ? [{ preset: 'se' as const, showDimensions: showDimensions3D }] : []),
+    ...MULTI_ANGLE_3D_VIEWS.map((v) => ({ preset: v.preset, showDimensions: false })),
+  ];
 
-  // Page 2: 3D Spatial View
-  let png3D = captureLive3DPng?.() ?? null;
-  if (!png3D) {
-    png3D = renderOffscreen3DSnapshot({
+  const batch3D = renderOffscreen3DViewsBatch(
+    {
       project,
       solved,
       placements,
@@ -196,42 +284,155 @@ export async function exportFloorplanBundlePdf(
       showCeiling: false,
       showWireframe: true,
       showDimensions: showDimensions3D,
+    },
+    {
+      presets: presetsToRender,
+      sectionLines,
+      width: 1600,
+      height: 1080,
+    }
+  );
+
+  const pending: PendingPdfSheet[] = [];
+
+  // 1. 2D Floorplan
+  const svg2D = buildFloorplan2DSvgString(project, solved, placements);
+  const img2D = await loadImageFromSvg(svg2D);
+  pending.push({
+    sheetTitle: '2D 等比例空間平面圖',
+    sheetSubtitle:
+      sectionLines.length > 0
+        ? `含 ${sectionLines.length} 道剖面線標示`
+        : '建築牆線、門窗與家具配置',
+    render: (pageNumber, totalPages) =>
+      composeArchitecturalSheet(img2D, {
+        projectName: project.projectName,
+        sheetTitle: '2D 等比例空間平面圖',
+        sheetSubtitle:
+          sectionLines.length > 0
+            ? `含 ${sectionLines.length} 道剖面線標示`
+            : '建築牆線、門窗與家具配置',
+        pageNumber,
+        totalPages,
+        metricsLine,
+      }),
+  });
+
+  // 2. Hero 3D Perspective
+  const heroPng = liveHero3D ?? batch3D.presetPngs.se ?? null;
+  if (heroPng) {
+    const imgHero = await loadImageFromDataUrl(heroPng);
+    const subtitle = liveHero3D
+      ? showDimensions3D
+        ? '目前 3D 檢視視角（含尺寸標示）'
+        : '目前 3D 檢視視角（純淨空間模型）'
+      : showDimensions3D
+        ? '東南角主鳥瞰透視（含 3D 尺寸標示）'
+        : '東南角主鳥瞰透視（純淨空間模型）';
+    pending.push({
+      sheetTitle: '3D 立體空間主透視圖',
+      sheetSubtitle: subtitle,
+      render: (pageNumber, totalPages) =>
+        composeArchitecturalSheet(imgHero, {
+          projectName: project.projectName,
+          sheetTitle: '3D 立體空間主透視圖',
+          sheetSubtitle: subtitle,
+          pageNumber,
+          totalPages,
+          metricsLine,
+        }),
     });
-  }
-  if (png3D) {
-    const img3D = await loadImageFromDataUrl(png3D);
-    const sheet2 = composeArchitecturalSheet(img3D, {
-      projectName: project.projectName,
-      sheetTitle: '3D 立體空間透視圖',
-      sheetSubtitle: showDimensions3D ? '含 3D 尺寸標示' : '純淨空間模型',
-      pageNumber: 2,
-      totalPages,
-      metricsLine,
-    });
-    pdf.addPage('a4', 'landscape');
-    pdf.addImage(sheet2, 'PNG', 0, 0, 297, 210);
   }
 
-  // Pages 3..N: All Section Elevation Drawings
-  for (let i = 0; i < sectionLines.length; i++) {
-    const sec = sectionLines[i];
+  // 3. Multi-Angle 3D Overview (NE, NW, SW, TOP)
+  const multiPanels: Array<{ img: HTMLImageElement; title: string; shortTag: string }> = [];
+  for (const view of MULTI_ANGLE_3D_VIEWS) {
+    const png = batch3D.presetPngs[view.preset];
+    if (!png) continue;
+    const img = await loadImageFromDataUrl(png);
+    multiPanels.push({ img, title: view.title, shortTag: view.shortTag });
+  }
+  if (multiPanels.length > 0) {
+    pending.push({
+      sheetTitle: '3D 多角度空間視角總覽',
+      sheetSubtitle: '東北角、西北角、西南角鳥瞰與垂直俯視全景',
+      render: (pageNumber, totalPages) =>
+        composeMultiAngle3DSheet(multiPanels, {
+          projectName: project.projectName,
+          sheetTitle: '3D 多角度空間視角總覽',
+          sheetSubtitle: '東北角、西北角、西南角鳥瞰與垂直俯視全景',
+          pageNumber,
+          totalPages,
+          metricsLine,
+        }),
+    });
+  }
+
+  // 4..N. For each Section Line: 2D Architectural Elevation + 3D Section Cutaway View
+  for (const sec of sectionLines) {
     const svgElev = buildElevationSvgString(project, solved, placements, sec);
     const imgElev = await loadImageFromSvg(svgElev);
-    const sheetElev = composeArchitecturalSheet(imgElev, {
-      projectName: project.projectName,
+    pending.push({
       sheetTitle: `空間剖面立面圖 (${sec.label})`,
       sheetSubtitle: '門窗尺寸、窗台高度與家具立面投影',
-      pageNumber: 3 + i,
-      totalPages,
-      metricsLine,
+      render: (pageNumber, totalPages) =>
+        composeArchitecturalSheet(imgElev, {
+          projectName: project.projectName,
+          sheetTitle: `空間剖面立面圖 (${sec.label})`,
+          sheetSubtitle: '門窗尺寸、窗台高度與家具立面投影',
+          pageNumber,
+          totalPages,
+          metricsLine,
+        }),
     });
-    pdf.addPage('a4', 'landscape');
-    pdf.addImage(sheetElev, 'PNG', 0, 0, 297, 210);
+
+    const sec3DPng = batch3D.sectionPngs[sec.id];
+    if (sec3DPng) {
+      const imgSec3D = await loadImageFromDataUrl(sec3DPng);
+      pending.push({
+        sheetTitle: `3D 空間剖面透視圖 (${sec.label})`,
+        sheetSubtitle: `沿剖面線 ${sec.label} 剖切 · 觀看方向 3D 立體實景`,
+        render: (pageNumber, totalPages) =>
+          composeArchitecturalSheet(imgSec3D, {
+            projectName: project.projectName,
+            sheetTitle: `3D 空間剖面透視圖 (${sec.label})`,
+            sheetSubtitle: `沿剖面線 ${sec.label} 剖切 · 觀看方向 3D 立體實景`,
+            pageNumber,
+            totalPages,
+            metricsLine,
+          }),
+      });
+    }
   }
 
+  const totalPages = pending.length;
+  const sheets = pending.map((item, idx) => item.render(idx + 1, totalPages));
   const safeName = (project.projectName || 'floorplan').replace(/[\\/:*?"<>|]/g, '_');
   const fileName = `${safeName}-完整圖面.pdf`;
+
+  return { sheets, fileName };
+}
+
+export async function exportFloorplanBundlePdf(
+  input: PdfExportInput
+): Promise<{ pageCount: number; fileName: string }> {
+  const { sheets, fileName } = await renderFloorplanPdfSheets(input);
+
+  const pdf = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
+
+  sheets.forEach((sheetDataUrl, idx) => {
+    if (idx > 0) {
+      pdf.addPage('a4', 'landscape');
+    }
+    pdf.addImage(sheetDataUrl, 'JPEG', 0, 0, 297, 210, undefined, 'FAST');
+  });
+
   pdf.save(fileName);
 
-  return { pageCount: totalPages, fileName };
+  return { pageCount: sheets.length, fileName };
 }

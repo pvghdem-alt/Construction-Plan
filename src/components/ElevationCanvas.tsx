@@ -143,10 +143,10 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
   if (!activeSection || !elevation) {
     return (
       <div
-        className="w-full h-full flex items-center justify-center bg-slate-50 p-6"
+        className="w-full h-full flex items-center justify-center bg-slate-50 p-4 sm:p-6 overflow-y-auto"
         data-testid="elevation-empty-state"
       >
-        <div className="max-w-lg w-full bg-white border border-slate-200 rounded-xl p-6 shadow-xs text-center space-y-4">
+        <div className="max-w-lg w-full bg-white border border-slate-200 rounded-xl p-4 sm:p-6 shadow-xs text-center space-y-4">
           <div className="w-11 h-11 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
             <Scissors className="w-5 h-5" />
           </div>
@@ -155,13 +155,13 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
             <p className="text-xs text-slate-600 leading-relaxed">
               {readOnly
                 ? '此唯讀分享圖面目前尚未包含剖面線區域，請切換至 2D 平面圖或 3D 空間檢視。'
-                : '在 2D 平面圖切一條剖面線並指定觀看方向（或直接使用下方快速剖面），即可自動產生含門窗尺寸、窗台高度與家具配置的立面圖，並一併匯入多頁 PDF。'}
+                : '在 2D 平面圖切一條剖面線並指定觀看方向（或直接使用下方快速剖面），即可自動產生含門窗尺寸、窗台高度與家具配置的立面圖及 3D 剖面視角，並一併匯入多頁 PDF。'}
             </p>
           </div>
 
           {!readOnly && (
             <>
-              <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => handleQuickPreset('north')}
@@ -216,7 +216,7 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
       data-testid="elevation-viewport"
     >
       {/* Top Section Control Bar */}
-      <div className="shrink-0 bg-slate-50 border-b border-slate-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+      <div className="shrink-0 bg-slate-50 border-b border-slate-200 px-2.5 sm:px-3 py-2 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-xs font-semibold text-slate-700 mr-1">剖面區域：</span>
           {sectionLines.map((sec) => {
@@ -301,7 +301,7 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
       {/* Interactive SVG Elevation Canvas */}
       <div className="flex-1 min-h-0 relative">
         <svg
-          className={`w-full h-full ${dragStart ? 'cursor-grabbing' : 'cursor-grab'}`}
+          className={`w-full h-full touch-none ${dragStart ? 'cursor-grabbing' : 'cursor-grab'}`}
           viewBox={`${viewMetrics.vbX} ${viewMetrics.vbY} ${viewMetrics.vbW} ${viewMetrics.vbH}`}
           preserveAspectRatio="xMidYMid meet"
           onWheel={(e) => {
@@ -1547,7 +1547,7 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
         </svg>
 
         {/* Bottom-Right Zoom Toolbar */}
-        <div className="absolute bottom-4 right-4 flex items-center gap-1.5 bg-white/95 border border-slate-200 rounded-lg p-1 shadow-sm">
+        <div className="absolute bottom-3 right-3 sm:bottom-4 sm:right-4 max-w-[calc(100%-24px)] flex items-center gap-1.5 bg-white/95 border border-slate-200 rounded-lg p-1 shadow-sm">
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.4, z * 0.85))}
@@ -1583,7 +1583,7 @@ export const ElevationCanvas: React.FC<ElevationCanvasProps> = ({
 
         {/* Top-Left Summary Badge */}
         <div
-          className="absolute top-3 left-3 pointer-events-none bg-white/95 border border-slate-200 rounded-md px-2.5 py-1 text-xs text-slate-600 flex items-center gap-2 shadow-xs"
+          className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 max-w-[calc(100%-20px)] pointer-events-none bg-white/95 border border-slate-200 rounded-md px-2.5 py-1 text-[11px] sm:text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-0.5 shadow-xs"
           data-view-direction={activeSection.viewDirection}
         >
           <span className="font-semibold text-rose-700">立面圖 {activeSection.label}</span>

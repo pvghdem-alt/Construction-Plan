@@ -377,28 +377,41 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
   return (
     <div
       data-testid="cabinet-designer-view"
-      className="w-full h-full flex flex-col lg:flex-row bg-slate-50 overflow-hidden"
+      className="w-full h-full flex flex-col lg:flex-row bg-slate-50 overflow-y-auto lg:overflow-hidden"
     >
       {/* Left Configurator Form */}
-      <section className="w-full lg:w-[410px] xl:w-[440px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col min-h-0">
-        <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+      <section className="w-full lg:w-[410px] xl:w-[440px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col lg:min-h-0 lg:h-full">
+        <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-slate-900">櫃體元件專屬設計</h2>
             <p className="text-[11px] text-slate-500 mt-0.5 truncate">{draftSummary}</p>
           </div>
-          {editingElement && (
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={onClearEditingElement}
-              className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 whitespace-nowrap shrink-0"
+              onClick={() => {
+                document
+                  .getElementById('cabinet-designer-preview-anchor')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="lg:hidden px-2.5 py-1 rounded-md text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 whitespace-nowrap"
             >
-              <X className="w-3 h-3" />
-              <span>結束編輯「{editingElement.name}」</span>
+              跳至 3D 預覽
             </button>
-          )}
+            {editingElement && (
+              <button
+                type="button"
+                onClick={onClearEditingElement}
+                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 whitespace-nowrap shrink-0"
+              >
+                <X className="w-3 h-3" />
+                <span>結束編輯「{editingElement.name}」</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+        <div className="lg:flex-1 lg:overflow-y-auto p-3 space-y-2.5">
           {/* Starter Presets with General / Kitchen Switcher */}
           <div>
             <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -559,7 +572,7 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
           </div>
 
           {/* Dimensions */}
-          <div className="grid grid-cols-4 gap-2 pt-2 border-t border-slate-100">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-100">
             <div>
               <label
                 htmlFor="cabinet-width"
@@ -887,7 +900,7 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
                 <Droplets className="w-3.5 h-3.5 text-sky-600" />
                 <span>水櫃 / 水槽位置</span>
               </div>
-              <div className="grid grid-cols-4 gap-1">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
                 {ALLOWED_KITCHEN_SINK_POSITIONS.map((pos) => {
                   const active = effectiveSinkPos === pos;
                   return (
@@ -988,7 +1001,7 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
                     data-testid="upper-cabinet-combo-panel"
                     className="p-2.5 rounded-lg border border-orange-200 bg-orange-50/40 space-y-2"
                   >
-                    <div className="grid grid-cols-4 gap-1">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
                       {DOOR_MODE_OPTIONS.map((opt) => {
                         const active = (draft.spec.upperDoorMode ?? 'double') === opt.value;
                         return (
@@ -1226,8 +1239,11 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
       </section>
 
       {/* Right Main Pane: Live Interactive 3D Preview + Saved Custom Cabinet Library */}
-      <section className="flex-1 min-w-0 flex flex-col min-h-0">
-        <div className="flex-1 min-h-[280px] relative border-b border-slate-200">
+      <section
+        id="cabinet-designer-preview-anchor"
+        className="w-full lg:flex-1 min-w-0 flex flex-col lg:min-h-0 lg:h-full"
+      >
+        <div className="h-[300px] sm:h-[360px] lg:h-auto lg:flex-1 lg:min-h-[280px] shrink-0 relative border-b border-slate-200">
           <CabinetPreview3D
             name={draft.name}
             baseKind={draft.baseKind}
@@ -1242,20 +1258,20 @@ export const CabinetDesignerView: React.FC<CabinetDesignerViewProps> = ({
         {/* Reusable Saved Custom Cabinet Library */}
         <div
           data-testid="custom-cabinet-library"
-          className="h-[220px] shrink-0 bg-white flex flex-col min-h-0"
+          className="h-auto lg:h-[220px] shrink-0 bg-white flex flex-col lg:min-h-0"
         >
-          <div className="px-4 py-2 border-b border-slate-200 flex items-center justify-between gap-2 bg-slate-50/70 shrink-0">
-            <div className="flex items-center gap-2">
+          <div className="px-3 sm:px-4 py-2 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 shrink-0">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <h3 className="text-xs font-bold text-slate-900">
                 已儲存的自訂櫃體庫 ({customCabinets.length})
               </h3>
-              <span className="text-[11px] text-slate-500">
+              <span className="hidden sm:inline text-[11px] text-slate-500">
                 儲存後可於此處或左側「元件配置」重複叫出加入任何平面圖
               </span>
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3">
+          <div className="p-3 lg:flex-1 lg:overflow-y-auto">
             {customCabinets.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center border border-dashed border-slate-200 rounded-lg px-4">
                 <p className="text-xs font-medium text-slate-600">

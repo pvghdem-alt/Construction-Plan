@@ -562,11 +562,11 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
   return (
     <div
       data-testid="ai-component-studio-view"
-      className="w-full h-full flex flex-col lg:flex-row bg-slate-50 overflow-hidden"
+      className="w-full h-full flex flex-col lg:flex-row bg-slate-50 overflow-y-auto lg:overflow-hidden"
     >
       {/* Left Panel: AI Prompt + Dimensions + Parts Editor */}
-      <section className="w-full lg:w-[430px] xl:w-[460px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col min-h-0">
-        <div className="px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+      <section className="w-full lg:w-[430px] xl:w-[460px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col lg:min-h-0 lg:h-full">
+        <div className="px-3 sm:px-4 py-2.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
@@ -574,19 +574,32 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
             </div>
             <p className="text-[11px] text-slate-500 mt-0.5 truncate">{draftSummary}</p>
           </div>
-          {editingElement && (
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={onClearEditingElement}
-              className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100 whitespace-nowrap shrink-0"
+              onClick={() => {
+                document
+                  .getElementById('ai-studio-preview-anchor')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="lg:hidden px-2.5 py-1 rounded-md text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100 whitespace-nowrap"
             >
-              <X className="w-3 h-3" />
-              <span>結束編輯「{editingElement.name}」</span>
+              跳至 3D 預覽
             </button>
-          )}
+            {editingElement && (
+              <button
+                type="button"
+                onClick={onClearEditingElement}
+                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100 whitespace-nowrap shrink-0"
+              >
+                <X className="w-3 h-3" />
+                <span>結束編輯「{editingElement.name}」</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+        <div className="lg:flex-1 lg:overflow-y-auto p-3 space-y-2.5">
           {/* AI Text Prompt + Reference Image Section */}
           <div className="p-2.5 rounded-lg border border-indigo-200 bg-indigo-50/40 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
@@ -691,7 +704,8 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
                     }`}
                   >
                     <span className="text-[11px] text-slate-600 truncate">
-                      支援 Ctrl+V 貼上截圖／拖曳參考圖
+                      <span className="hidden sm:inline">支援 Ctrl+V 貼上截圖／拖曳參考圖</span>
+                      <span className="sm:hidden">上傳或貼上參考圖片生成</span>
                     </span>
                     <button
                       type="button"
@@ -868,7 +882,7 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
             </div>
 
             {/* Bounding Dimensions */}
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               <div>
                 <label
                   htmlFor="comp-width-input"
@@ -1343,8 +1357,11 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
       </section>
 
       {/* Right Workspace: Interactive 3D Preview + Persistent Component Database */}
-      <section className="flex-1 min-w-0 flex flex-col min-h-0">
-        <div className="flex-1 min-h-[280px] relative border-b border-slate-200">
+      <section
+        id="ai-studio-preview-anchor"
+        className="w-full lg:flex-1 min-w-0 flex flex-col lg:min-h-0 lg:h-full"
+      >
+        <div className="h-[300px] sm:h-[360px] lg:h-auto lg:flex-1 lg:min-h-[280px] shrink-0 relative border-b border-slate-200">
           <CustomComponentPreview3D
             name={draft.name}
             widthCm={draft.widthCm}
@@ -1360,9 +1377,9 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
         {/* Component Database Library */}
         <div
           data-testid="custom-component-database"
-          className="h-[245px] shrink-0 bg-white flex flex-col min-h-0"
+          className="h-auto lg:h-[245px] shrink-0 bg-white flex flex-col lg:min-h-0"
         >
-          <div className="px-4 py-2 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 shrink-0">
+          <div className="px-3 sm:px-4 py-2 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 shrink-0">
             <div className="flex items-center gap-2">
               <Database className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
               <h3 className="text-xs font-bold text-slate-900">
@@ -1373,15 +1390,15 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5">
-              <div className="relative">
+            <div className="w-full sm:w-auto flex flex-wrap items-center gap-1.5">
+              <div className="relative flex-1 sm:flex-initial min-w-[140px]">
                 <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={dbSearch}
                   onChange={(e) => setDbSearch(e.target.value)}
                   placeholder="搜尋元件名稱或描述..."
-                  className="pl-6 pr-2 py-1 text-[11px] bg-white border border-slate-200 rounded-md w-40 focus:outline-none focus:border-indigo-400"
+                  className="pl-6 pr-2 py-1 text-[11px] bg-white border border-slate-200 rounded-md w-full sm:w-40 focus:outline-none focus:border-indigo-400"
                 />
               </div>
               <select
@@ -1402,7 +1419,7 @@ export const AiComponentStudioView: React.FC<AiComponentStudioViewProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3">
+          <div className="p-3 lg:flex-1 lg:overflow-y-auto">
             {customComponents.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center border border-dashed border-slate-200 rounded-lg px-4">
                 <p className="text-xs font-medium text-slate-600">

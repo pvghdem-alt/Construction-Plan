@@ -382,7 +382,7 @@ export const CustomComponentPreview3D: React.FC<CustomComponentPreview3DProps> =
     <div
       ref={containerRef}
       data-testid="custom-component-preview-3d"
-      className="relative w-full h-full min-h-[280px] bg-[#eef2f6] select-none overflow-hidden"
+      className="relative w-full h-full min-h-[280px] bg-[#eef2f6] select-none overflow-hidden touch-none"
     >
       {/* Top Studio Header Overlay: Spec Caption + Camera & Export Controls (flex-wrap prevents overlap) */}
       <div className="pointer-events-none absolute top-2.5 inset-x-2.5 z-10 flex flex-wrap items-start justify-between gap-2">
@@ -418,7 +418,7 @@ export const CustomComponentPreview3D: React.FC<CustomComponentPreview3DProps> =
         </div>
 
         {/* Studio Camera & Export Controls */}
-        <div className="pointer-events-auto flex items-center gap-1 flex-wrap justify-end shrink-0">
+        <div className="pointer-events-auto flex items-center gap-1 flex-wrap justify-start sm:justify-end max-w-full">
           <button
             type="button"
             onClick={() => frameCamera('iso')}
@@ -477,8 +477,8 @@ export const CustomComponentPreview3D: React.FC<CustomComponentPreview3DProps> =
       </div>
 
       {/* Bottom Hint */}
-      <div className="pointer-events-none absolute bottom-3 left-3 z-10 bg-white/90 border border-slate-200 rounded-md px-2.5 py-1 text-[11px] text-slate-600">
-        左鍵拖曳旋轉 · 滾輪縮放 ·{' '}
+      <div className="pointer-events-none absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-10 max-w-[calc(100%-20px)] bg-white/90 border border-slate-200 rounded-md px-2.5 py-1 text-[11px] text-slate-600">
+        左鍵/單指拖曳旋轉 · 滾輪/雙指縮放 ·{' '}
         <span className="font-semibold text-slate-900">點擊 3D 幾何組件即可同步選取編輯</span>
       </div>
     </div>

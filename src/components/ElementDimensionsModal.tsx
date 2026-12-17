@@ -166,7 +166,7 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 sm:p-4"
       role="presentation"
       onClick={onClose}
     >
@@ -174,10 +174,10 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="element-dimensions-title"
-        className="w-full max-w-md bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden"
+        className="w-full max-w-md max-h-[92dvh] flex flex-col bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <h2
               id="element-dimensions-title"
@@ -193,13 +193,13 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="關閉調整視窗"
-            className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+            className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-4 overflow-y-auto">
           <div>
             <label
               htmlFor="modal-el-name"
@@ -593,7 +593,7 @@ export const ElementDimensionsModal: React.FC<ElementDimensionsModalProps> = ({
             </p>
           )}
 
-          <div className="flex items-center justify-between pt-2 border-t border-slate-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
             <button
               type="button"
               onClick={() => {

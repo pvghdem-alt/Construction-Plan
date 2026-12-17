@@ -185,12 +185,12 @@ export const QuotationSheetView: React.FC<QuotationSheetViewProps> = ({
   return (
     <div
       data-testid="quotation-sheet-view"
-      className="h-full w-full overflow-y-auto bg-slate-50 p-4 lg:p-6"
+      className="h-full w-full overflow-y-auto bg-slate-50 p-3 sm:p-4 lg:p-6"
     >
       <div className="max-w-6xl mx-auto space-y-4">
         {/* Header & Live Area Reference Strip */}
-        <section className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <section className="bg-white border border-slate-200 rounded-lg p-3 sm:p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
             <div>
               <h2 className="text-sm font-bold text-slate-900">
                 空白裝潢估價標單 · {project.projectName}
@@ -226,7 +226,7 @@ export const QuotationSheetView: React.FC<QuotationSheetViewProps> = ({
           </div>
 
           {/* Flat 4-Metric Bar */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
             <div className="flex items-center justify-between gap-2 pr-2 lg:border-r lg:border-slate-100">
               <div className="min-w-0">
                 <div className="text-[11px] text-slate-500">天花板面積</div>

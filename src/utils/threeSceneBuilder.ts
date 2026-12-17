@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type {
   FloorplanProject,
+  SectionLine,
   SolvedElementPlacement,
   SolvedFloorplan,
   SolvedInteriorWall,
@@ -12,9 +13,16 @@ import {
   DEFAULT_FLOOR_COLOR,
   DEFAULT_WALL_COLOR,
   formatDimension,
+  getSectionBasis,
   parseDoorSwing,
   sanitizeHexColor,
 } from './floorplanGeometry';
+import {
+  computePreset3DCameraPose,
+  computeSection3DCameraPose,
+  computeSectionClipPlaneData,
+  type MultiAngle3DPreset,
+} from './threeSectionCamera';
 import {
   computeCeilingRulerPosition,
   computeOpeningBadgePosition,
@@ -229,6 +237,7 @@ export interface RoomSceneHandles {
   cabinetParts: CabinetInteractivePartHandle[];
   interactableMeshes: THREE.Object3D[];
   ceilingMesh?: THREE.Mesh;
+  dimensionsGroup?: THREE.Group;
   activeDynamicLightCount: number;
   hasAnyLightFixture: boolean;
 }
@@ -2560,23 +2569,56 @@ export function buildRoomSceneGroup(
       dimGroup.add(dimLines);
     }
 
+    handles.dimensionsGroup = dimGroup;
     roomGroup.add(dimGroup);
   }
 
   return handles;
 }
 
+export interface Offscreen3DBatchResult {
+  presetPngs: Partial<Record<MultiAngle3DPreset, string>>;
+  sectionPngs: Record<string, string>;
+}
+
 /**
- * Render a single crisp isometric 3D frame offscreen for PDF export when the 3D viewport is not currently mounted.
+ * Render multiple 3D perspectives and 3D section cutaway views using a single offscreen WebGL context.
  */
-export function renderOffscreen3DSnapshot(
+export function renderOffscreen3DViewsBatch(
   options: Omit<BuildRoomSceneOptions, 'isSoftwareGl' | 'floorTexture'>,
-  width = 1600,
-  height = 1080
-): string | null {
+  config: {
+    presets?: Array<{ preset: MultiAngle3DPreset; showDimensions?: boolean }>;
+    sectionLines?: SectionLine[];
+    width?: number;
+    height?: number;
+  }
+): Offscreen3DBatchResult {
+  const result: Offscreen3DBatchResult = {
+    presetPngs: {},
+    sectionPngs: {},
+  };
+  const presets = config.presets ?? [];
+  const sectionLines = config.sectionLines ?? [];
+  if (presets.length === 0 && sectionLines.length === 0) return result;
+
+  const reqWidth = config.width ?? 1600;
+  const reqHeight = config.height ?? 1080;
+
+  let renderer: THREE.WebGLRenderer | null = null;
+  let floorTex: THREE.CanvasTexture | null = null;
+  let groundGeo: THREE.PlaneGeometry | null = null;
+  let groundMat: THREE.MeshStandardMaterial | null = null;
+  let envTex: THREE.Texture | null = null;
+  const roomGroup = new THREE.Group();
+
   try {
     const isSoftwareGl = detectSoftwareGl();
-    const renderer = new THREE.WebGLRenderer({
+    const width = isSoftwareGl ? Math.min(reqWidth, 960) : reqWidth;
+    const height = isSoftwareGl
+      ? Math.max(1, Math.round((reqHeight * width) / reqWidth))
+      : reqHeight;
+
+    renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
       preserveDrawingBuffer: true,
       powerPreference: 'high-performance',
@@ -2584,29 +2626,36 @@ export function renderOffscreen3DSnapshot(
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
+    renderer.localClippingEnabled = true;
     renderer.setPixelRatio(1);
     renderer.setSize(width, height, false);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xeff3f8);
-    scene.fog = new THREE.Fog(0xeff3f8, 22, 65);
+    scene.fog = new THREE.Fog(0xeff3f8, 24, 72);
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    pmremGenerator.dispose();
+    if (!isSoftwareGl) {
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+      scene.environment = envTex;
+      pmremGenerator.dispose();
+    }
 
-    const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0xcbd5e1, 0.85);
+    const hemiLight = new THREE.HemisphereLight(
+      0xdbeafe,
+      0xcbd5e1,
+      isSoftwareGl ? 1.15 : 0.85
+    );
     scene.add(hemiLight);
-    const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.55);
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, isSoftwareGl ? 1.65 : 1.55);
     keyLight.position.set(10, 16, 12);
     scene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(0xe0f2fe, 0.55);
+    const rimLight = new THREE.DirectionalLight(0xe0f2fe, isSoftwareGl ? 0.7 : 0.55);
     rimLight.position.set(-10, 8, -10);
     scene.add(rimLight);
 
-    const groundGeo = new THREE.PlaneGeometry(80, 80);
-    const groundMat = new THREE.MeshStandardMaterial({
+    groundGeo = new THREE.PlaneGeometry(80, 80);
+    groundMat = new THREE.MeshStandardMaterial({
       color: 0xe6ecf3,
       roughness: 0.92,
       metalness: 0.0,
@@ -2620,43 +2669,164 @@ export function renderOffscreen3DSnapshot(
     grid.position.y = -0.02;
     scene.add(grid);
 
-    const floorTex = createWoodFloorTexture(renderer.capabilities.getMaxAnisotropy());
-    const roomGroup = new THREE.Group();
+    floorTex = createWoodFloorTexture(renderer.capabilities.getMaxAnisotropy());
     scene.add(roomGroup);
 
-    buildRoomSceneGroup(roomGroup, {
+    const handles = buildRoomSceneGroup(roomGroup, {
       ...options,
+      showDimensions: true,
       isSoftwareGl,
       floorTexture: floorTex,
     });
 
-    const cx = options.solved.bounds.centerX * CM_TO_M;
-    const cz = options.solved.bounds.centerY * CM_TO_M;
-    const maxSpan =
-      Math.max(options.solved.bounds.widthCm, options.solved.bounds.heightCm, 250) * CM_TO_M;
-    const ceilingM = Math.max(1.5, options.project.ceilingHeightCm * CM_TO_M);
+    const aspect = width / height;
+    const camera = new THREE.PerspectiveCamera(45, aspect, 0.05, 140);
 
-    const camera = new THREE.PerspectiveCamera(45, width / height, 0.05, 120);
-    camera.position.set(
-      cx + maxSpan * 0.96,
-      Math.max(6.2, maxSpan * 0.9),
-      cz + maxSpan * 1.06
-    );
-    camera.lookAt(cx, ceilingM * 0.3, cz);
-    camera.updateMatrixWorld();
+    // 1. Render standard camera presets
+    renderer.clippingPlanes = [];
+    for (const item of presets) {
+      if (handles.dimensionsGroup) {
+        handles.dimensionsGroup.visible = item.showDimensions ?? options.showDimensions;
+      }
+      const pose = computePreset3DCameraPose(
+        item.preset,
+        options.solved,
+        options.project.ceilingHeightCm,
+        aspect
+      );
+      camera.fov = pose.fov;
+      camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+      camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      renderer.render(scene, camera);
+      result.presetPngs[item.preset] = renderer.domElement.toDataURL('image/png');
+    }
 
-    renderer.render(scene, camera);
-    const dataUrl = renderer.domElement.toDataURL('image/png');
+    // 2. Render 3D cutaway views for every drawn SectionLine
+    if (sectionLines.length > 0) {
+      const savedSides = new Map<THREE.Material, THREE.Side>();
+      const savedClipPlanes = new Map<THREE.Material, THREE.Plane[] | null>();
+      roomGroup.traverse((obj) => {
+        const matRef = (obj as { material?: THREE.Material | THREE.Material[] }).material;
+        if (!matRef) return;
+        const mats = Array.isArray(matRef) ? matRef : [matRef];
+        const isMesh = (obj as THREE.Mesh).isMesh;
+        for (const m of mats) {
+          if (!m) continue;
+          if (!savedClipPlanes.has(m)) {
+            savedClipPlanes.set(m, m.clippingPlanes ?? null);
+          }
+          if (isMesh && !savedSides.has(m)) {
+            savedSides.set(m, m.side);
+            m.side = THREE.DoubleSide;
+          }
+        }
+      });
 
-    disposeGroupContents(roomGroup, floorTex);
-    floorTex.dispose();
-    groundGeo.dispose();
-    groundMat.dispose();
-    envTex.dispose();
-    renderer.dispose();
+      const prevDimVisible = handles.dimensionsGroup?.visible ?? false;
+      if (handles.dimensionsGroup) {
+        // 2D elevation already provides exact dimensions; keep 3D cutaway clear of sliced sprites
+        handles.dimensionsGroup.visible = false;
+      }
 
-    return dataUrl;
+      const ceilingM = Math.max(1.2, options.project.ceilingHeightCm * CM_TO_M);
+
+      for (const sec of sectionLines) {
+        const planeData = computeSectionClipPlaneData(sec);
+        const clipPlane = new THREE.Plane(
+          new THREE.Vector3(planeData.normal.x, 0, planeData.normal.z),
+          planeData.constant
+        );
+        for (const m of savedClipPlanes.keys()) {
+          m.clippingPlanes = [clipPlane];
+        }
+
+        // Visual crimson cut-plane marker strip right on the kept side of the cut line
+        const basis = getSectionBasis(sec);
+        const offsetX = basis.lookDir.x * 0.012;
+        const offsetZ = basis.lookDir.y * 0.012;
+        const sx = sec.startXCm * CM_TO_M + offsetX;
+        const sz = sec.startYCm * CM_TO_M + offsetZ;
+        const ex = sec.endXCm * CM_TO_M + offsetX;
+        const ez = sec.endYCm * CM_TO_M + offsetZ;
+        const tickH = Math.min(ceilingM * 0.85, 0.45);
+        const cutGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(sx, 0.018, sz),
+          new THREE.Vector3(ex, 0.018, ez),
+          new THREE.Vector3(sx, 0.018, sz),
+          new THREE.Vector3(sx, tickH, sz),
+          new THREE.Vector3(ex, 0.018, ez),
+          new THREE.Vector3(ex, tickH, ez),
+        ]);
+        const cutMat = new THREE.LineBasicMaterial({
+          color: 0xdc2626,
+          depthTest: false,
+        });
+        const cutMarker = new THREE.LineSegments(cutGeo, cutMat);
+        cutMarker.renderOrder = 12;
+        scene.add(cutMarker);
+
+        const pose = computeSection3DCameraPose(
+          sec,
+          options.solved,
+          options.project.ceilingHeightCm,
+          aspect
+        );
+        camera.fov = pose.fov;
+        camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+        camera.lookAt(pose.target.x, pose.target.y, pose.target.z);
+        camera.updateProjectionMatrix();
+        camera.updateMatrixWorld();
+
+        renderer.render(scene, camera);
+        result.sectionPngs[sec.id] = renderer.domElement.toDataURL('image/png');
+
+        scene.remove(cutMarker);
+        cutGeo.dispose();
+        cutMat.dispose();
+      }
+
+      for (const [m, origSide] of savedSides.entries()) {
+        m.side = origSide;
+      }
+      for (const [m, origPlanes] of savedClipPlanes.entries()) {
+        m.clippingPlanes = origPlanes;
+      }
+      if (handles.dimensionsGroup) {
+        handles.dimensionsGroup.visible = prevDimVisible;
+      }
+    }
   } catch {
-    return null;
+    return result;
+  } finally {
+    disposeGroupContents(roomGroup, floorTex);
+    floorTex?.dispose();
+    groundGeo?.dispose();
+    groundMat?.dispose();
+    envTex?.dispose();
+    if (renderer) {
+      const gl = renderer.getContext();
+      renderer.dispose();
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
   }
+
+  return result;
+}
+
+/**
+ * Render a single crisp isometric 3D frame offscreen for PDF export when the 3D viewport is not currently mounted.
+ */
+export function renderOffscreen3DSnapshot(
+  options: Omit<BuildRoomSceneOptions, 'isSoftwareGl' | 'floorTexture'>,
+  width = 1600,
+  height = 1080
+): string | null {
+  const batch = renderOffscreen3DViewsBatch(options, {
+    presets: [{ preset: 'se', showDimensions: options.showDimensions }],
+    width,
+    height,
+  });
+  return batch.presetPngs.se ?? null;
 }

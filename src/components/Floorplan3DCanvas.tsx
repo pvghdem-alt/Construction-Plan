@@ -1140,7 +1140,7 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
       <div
         ref={viewportRef}
         tabIndex={-1}
-        className="relative w-full h-full bg-[#eff3f8] overflow-hidden outline-none"
+        className="relative w-full h-full bg-[#eff3f8] overflow-hidden outline-none touch-none"
         data-testid="floorplan-3d-viewport"
         data-dimensions-visible={showDimensions ? 'true' : 'false'}
         data-fp-active={activePreset === 'firstPerson' ? 'true' : 'false'}
@@ -1150,18 +1150,24 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
       >
         <div ref={mountRef} className="w-full h-full" />
 
-        <div className="absolute top-3 left-3 pointer-events-none bg-white/95 border border-slate-200 rounded-md px-3 py-1.5 text-xs text-slate-600 flex items-center gap-2 shadow-xs">
+        <div className="absolute top-2.5 left-2.5 sm:top-3 sm:left-3 max-w-[calc(100%-20px)] pointer-events-none bg-white/95 border border-slate-200 rounded-md px-2.5 sm:px-3 py-1 sm:py-1.5 text-[11px] sm:text-xs text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-0.5 shadow-xs">
           {activePreset === 'firstPerson' ? (
             <>
               <span className="font-semibold text-blue-700">第一人稱漫遊 (160 cm)</span>
-              <span aria-hidden="true">·</span>
-              <span>W/S 前後移動 · A/D 左右旋轉 · 點擊櫃門/抽屜或按空白鍵開關</span>
+              <span aria-hidden="true" className="hidden sm:inline">·</span>
+              <span className="hidden sm:inline">
+                W/S 前後移動 · A/D 左右旋轉 · 點擊櫃門/抽屜或按空白鍵開關
+              </span>
+              <span className="sm:hidden">拖曳轉向 · 點擊櫃門或按按鈕開關</span>
             </>
           ) : (
             <>
               <span className="font-medium text-slate-800">3D 空間模型</span>
-              <span aria-hidden="true">·</span>
-              <span>左鍵旋轉 · 右鍵平移 · 滾輪縮放 · 點擊門扇/櫃門/抽屜直接開關</span>
+              <span aria-hidden="true" className="hidden sm:inline">·</span>
+              <span className="hidden sm:inline">
+                左鍵旋轉 · 右鍵平移 · 滾輪縮放 · 點擊門扇/櫃門/抽屜直接開關
+              </span>
+              <span className="sm:hidden">單指旋轉 · 雙指縮放平移 · 點擊門櫃開關</span>
             </>
           )}
         </div>
@@ -1169,14 +1175,14 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
         {interactionStatus && (
           <div
             data-testid="3d-interaction-status"
-            className="pointer-events-none absolute top-12 left-3 z-20 bg-slate-900/95 text-white text-xs font-medium px-3 py-1.5 rounded-md shadow-sm"
+            className="pointer-events-none absolute top-11 sm:top-12 left-2.5 sm:left-3 z-20 max-w-[calc(100%-20px)] bg-slate-900/95 text-white text-xs font-medium px-3 py-1.5 rounded-md shadow-sm"
           >
             {interactionStatus}
           </div>
         )}
 
         <div
-          className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center max-w-[96vw]"
+          className="absolute bottom-2 sm:bottom-4 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center w-[calc(100%-16px)] sm:w-auto sm:max-w-[96vw]"
           style={{ transition: 'transform 180ms cubic-bezier(0.16, 1, 0.3, 1)' }}
         >
           {activePreset === 'firstPerson' && nearestInteractable && (
@@ -1184,10 +1190,10 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
               type="button"
               data-testid="fp-interact-btn"
               onClick={() => toggleNearestInteractable(nearestInteractable.id)}
-              className="mb-2 flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white border border-slate-700 shadow-lg hover:bg-slate-800 transition-colors whitespace-nowrap"
+              className="mb-2 flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white border border-slate-700 shadow-lg hover:bg-slate-800 transition-colors whitespace-nowrap max-w-full truncate"
             >
-              <DoorOpen className="w-4 h-4 text-amber-300" />
-              <span>
+              <DoorOpen className="w-4 h-4 text-amber-300 shrink-0" />
+              <span className="truncate">
                 [空白鍵] {isNearestOpen ? '關閉' : '開啟'}「{nearestInteractable.name}」
               </span>
             </button>
@@ -1202,10 +1208,10 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
                   selectedCabPlacement.element.name
                 )
               }
-              className="mb-2 flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white border border-slate-700 shadow-lg hover:bg-slate-800 transition-colors whitespace-nowrap"
+              className="mb-2 flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-white border border-slate-700 shadow-lg hover:bg-slate-800 transition-colors whitespace-nowrap max-w-full truncate"
             >
-              <DoorOpen className="w-4 h-4 text-amber-300" />
-              <span>
+              <DoorOpen className="w-4 h-4 text-amber-300 shrink-0" />
+              <span className="truncate">
                 開關「{selectedCabPlacement.element.name}」門扇與抽屜
               </span>
             </button>
@@ -1231,8 +1237,8 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
           </button>
 
           {!dockCollapsed && (
-            <div className="flex flex-col items-center gap-1.5 bg-white/95 border border-slate-200 rounded-xl px-2.5 py-2 shadow-md">
-              <div className="flex flex-wrap items-center justify-center gap-1 bg-slate-100 p-0.5 rounded-lg">
+            <div className="w-full sm:w-auto max-w-full flex flex-col items-stretch sm:items-center gap-1.5 bg-white/95 border border-slate-200 rounded-xl px-2 sm:px-2.5 py-1.5 sm:py-2 shadow-md">
+              <div className="flex items-center sm:justify-center gap-1 bg-slate-100 p-0.5 rounded-lg overflow-x-auto max-w-full">
                 {(
                   [
                     { id: 'iso', label: '斜角鳥瞰' },
@@ -1272,7 +1278,7 @@ export const Floorplan3DCanvas = React.forwardRef<Floorplan3DHandle, Floorplan3D
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center justify-center gap-1.5">
+              <div className="flex items-center sm:justify-center sm:flex-wrap gap-1.5 overflow-x-auto max-w-full">
                 <button
                   type="button"
                   onClick={handleToggleDimensions}

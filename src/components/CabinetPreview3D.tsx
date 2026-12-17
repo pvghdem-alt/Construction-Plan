@@ -560,87 +560,89 @@ export const CabinetPreview3D: React.FC<CabinetPreview3DProps> = ({
       ref={containerRef}
       data-testid="cabinet-preview-3d"
       data-open-parts={openPartsList.join(',')}
-      className="relative w-full h-full min-h-[300px] bg-[#eef2f6] select-none overflow-hidden"
+      className="relative w-full h-full min-h-[280px] bg-[#eef2f6] select-none overflow-hidden touch-none"
     >
-      {/* Top-Left Preview Caption */}
-      <div className="pointer-events-none absolute top-3 left-3 z-10 flex flex-col gap-1">
-        <div className="pointer-events-auto inline-flex items-center gap-2 bg-white/95 border border-slate-200 rounded-md px-2.5 py-1.5 text-xs text-slate-700 shadow-xs">
-          <span className="font-semibold text-slate-900 truncate max-w-[180px]">
-            {name || '自訂櫃體預覽'}
-          </span>
-          <span className="text-slate-300">|</span>
-          <span className="font-mono tabular-nums text-[11px] text-slate-600">
-            {Math.round(widthCm)}×{Math.round(depthCm)}×{Math.round(heightCm)} cm
-          </span>
-        </div>
-        {lastInteractedLabel && (
-          <div
-            data-testid="cabinet-preview-status"
-            className="inline-flex items-center gap-1.5 bg-slate-900/90 text-white rounded-md px-2.5 py-1 text-[11px] font-medium shadow-xs w-fit"
-          >
-            <DoorOpen className="w-3 h-3 text-emerald-300 shrink-0" />
-            <span>{lastInteractedLabel}</span>
+      {/* Top Studio Header Overlay */}
+      <div className="pointer-events-none absolute top-2.5 inset-x-2.5 z-10 flex flex-wrap items-start justify-between gap-2">
+        <div className="flex flex-col gap-1 min-w-0 max-w-full">
+          <div className="pointer-events-auto inline-flex items-center gap-2 bg-white/95 border border-slate-200 rounded-md px-2.5 py-1 text-xs text-slate-700 shadow-xs w-fit max-w-full">
+            <span className="font-semibold text-slate-900 truncate max-w-[160px]">
+              {name || '自訂櫃體預覽'}
+            </span>
+            <span className="text-slate-300">|</span>
+            <span className="font-mono tabular-nums text-[11px] text-slate-600 whitespace-nowrap">
+              {Math.round(widthCm)}×{Math.round(depthCm)}×{Math.round(heightCm)} cm
+            </span>
           </div>
-        )}
-      </div>
+          {lastInteractedLabel && (
+            <div
+              data-testid="cabinet-preview-status"
+              className="inline-flex items-center gap-1.5 bg-slate-900/90 text-white rounded-md px-2.5 py-1 text-[11px] font-medium shadow-xs w-fit"
+            >
+              <DoorOpen className="w-3 h-3 text-emerald-300 shrink-0" />
+              <span>{lastInteractedLabel}</span>
+            </div>
+          )}
+        </div>
 
-      {/* Top-Right Studio Controls */}
-      <div className="absolute top-3 right-3 z-10 flex items-center gap-1.5 flex-wrap justify-end">
-        {hasInteractableParts && (
-          <>
-            <button
-              type="button"
-              onClick={handleOpenAll}
-              className="px-2.5 py-1.5 rounded-md text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs transition-colors whitespace-nowrap shrink-0"
-            >
-              全部開啟
-            </button>
-            <button
-              type="button"
-              onClick={handleCloseAll}
-              className="px-2.5 py-1.5 rounded-md text-xs font-medium bg-white/95 text-slate-700 border border-slate-200 hover:bg-slate-50 shadow-xs transition-colors whitespace-nowrap shrink-0"
-            >
-              全部關閉
-            </button>
-          </>
-        )}
-        <button
-          type="button"
-          onClick={() => setShowWireframe((v) => !v)}
-          className={`flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border shadow-xs transition-colors whitespace-nowrap shrink-0 ${
-            showWireframe
-              ? 'bg-blue-600 text-white border-blue-600'
-              : 'bg-white/95 text-slate-700 border-slate-200 hover:bg-slate-50'
-          }`}
-        >
-          <Eye className="w-3.5 h-3.5" />
-          <span>線框</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleResetCamera}
-          aria-label="重設 3D 預覽視角"
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-white/95 text-slate-700 border border-slate-200 hover:bg-slate-50 shadow-xs transition-colors whitespace-nowrap shrink-0"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>重設視角</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleExportSkp}
-          data-testid="cabinet-export-skp-btn"
-          aria-label="匯出單體 SketchUp (.skp)"
-          title="匯出此櫃體為 SketchUp 網頁版／桌面版可直接開啟的原生 .skp 檔案"
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 shadow-xs transition-colors whitespace-nowrap shrink-0"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>匯出 .skp</span>
-        </button>
+        {/* Top-Right Studio Controls */}
+        <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap justify-start sm:justify-end max-w-full">
+          {hasInteractableParts && (
+            <>
+              <button
+                type="button"
+                onClick={handleOpenAll}
+                className="px-2.5 py-1 rounded-md text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs transition-colors whitespace-nowrap shrink-0"
+              >
+                全部開啟
+              </button>
+              <button
+                type="button"
+                onClick={handleCloseAll}
+                className="px-2.5 py-1 rounded-md text-xs font-medium bg-white/95 text-slate-700 border border-slate-200 hover:bg-slate-50 shadow-xs transition-colors whitespace-nowrap shrink-0"
+              >
+                全部關閉
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowWireframe((v) => !v)}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border shadow-xs transition-colors whitespace-nowrap shrink-0 ${
+              showWireframe
+                ? 'bg-blue-600 text-white border-blue-600'
+                : 'bg-white/95 text-slate-700 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>線框</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleResetCamera}
+            aria-label="重設 3D 預覽視角"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-white/95 text-slate-700 border border-slate-200 hover:bg-slate-50 shadow-xs transition-colors whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>重設視角</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportSkp}
+            data-testid="cabinet-export-skp-btn"
+            aria-label="匯出單體 SketchUp (.skp)"
+            title="匯出此櫃體為 SketchUp 網頁版／桌面版可直接開啟的原生 .skp 檔案"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 shadow-xs transition-colors whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>匯出 .skp</span>
+          </button>
+        </div>
       </div>
 
       {/* Bottom Hint */}
-      <div className="pointer-events-none absolute bottom-3 left-3 z-10 bg-white/90 border border-slate-200 rounded-md px-2.5 py-1 text-[11px] text-slate-600">
-        左鍵拖曳旋轉 · 滾輪縮放 ·{' '}
+      <div className="pointer-events-none absolute bottom-2.5 left-2.5 sm:bottom-3 sm:left-3 z-10 max-w-[calc(100%-20px)] bg-white/90 border border-slate-200 rounded-md px-2.5 py-1 text-[11px] text-slate-600">
+        左鍵/單指拖曳旋轉 · 滾輪/雙指縮放 ·{' '}
         <span className="font-semibold text-slate-900">直接點擊門片或抽屜即可開關測試</span>
       </div>
     </div>

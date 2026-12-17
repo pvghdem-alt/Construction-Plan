@@ -70,7 +70,7 @@ export const WallAreaModal: React.FC<WallAreaModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-3 sm:p-4"
       role="presentation"
       onClick={onClose}
     >
@@ -78,12 +78,12 @@ export const WallAreaModal: React.FC<WallAreaModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="wall-area-modal-title"
-        className="w-full max-w-3xl max-h-[88vh] bg-white rounded-xl border border-slate-200 shadow-xl flex flex-col overflow-hidden"
+        className="w-full max-w-3xl max-h-[90dvh] bg-white rounded-xl border border-slate-200 shadow-xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-2">
-            <Layers className="w-4 h-4 text-blue-600" />
+        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+            <Layers className="w-4 h-4 text-blue-600 shrink-0" />
             <h2 id="wall-area-modal-title" className="text-sm font-bold text-slate-900">
               空間內牆面面積明細
             </h2>
@@ -95,13 +95,13 @@ export const WallAreaModal: React.FC<WallAreaModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="關閉牆面面積視窗"
-            className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
+            className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 overflow-y-auto space-y-4">
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
           {/* Summary KPI Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3">
